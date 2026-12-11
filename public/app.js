@@ -53,7 +53,15 @@ const loadOrders = safe(async () => {
       <td><button data-edit="${o.id}">編輯</button> <button data-del="${o.id}">刪除</button></td></tr>`));
 });
 const rr = (a, b) => (a + Math.random() * (b - a)).toFixed(6);
-$('o_rand').onclick = () => { $('o_slat').value = rr(25.02, 25.30); $('o_slng').value = rr(121.40, 121.57); $('o_rlat').value = rr(25.02, 25.30); $('o_rlng').value = rr(121.40, 121.57); };
+const clamp6 = (v, lo, hi) => Math.min(hi, Math.max(lo, v)).toFixed(6);
+// Land-only box (Taipei city centre, same as seed.js): store random in the box,
+// recipient within ~1.5 km of its own store — never an independent point in the sea.
+$('o_rand').onclick = () => {
+  const slat = parseFloat(rr(25.03, 25.10)), slng = parseFloat(rr(121.50, 121.58));
+  $('o_slat').value = slat.toFixed(6); $('o_slng').value = slng.toFixed(6);
+  $('o_rlat').value = clamp6(slat + (Math.random() - 0.5) * 0.03, 25.03, 25.10);
+  $('o_rlng').value = clamp6(slng + (Math.random() - 0.5) * 0.03, 121.50, 121.58);
+};
 $('o_reset').onclick = () => { $('of').reset(); $('o_id').value = ''; $('o_save').textContent = '新增'; };
 $('of').onsubmit = safe(async (e) => {
   e.preventDefault();
@@ -106,7 +114,7 @@ const loadPlan = safe(async () => {
 });
 function initMap() {
   if (map || typeof L === 'undefined') { if (typeof L === 'undefined') show('Leaflet 地圖載入失敗（需要網路連線載入 CDN）', false); return; }
-  map = L.map('map').setView([25.15, 121.48], 11);
+  map = L.map('map').setView([25.065, 121.54], 13);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(map);
   layer = L.layerGroup().addTo(map);
 }
@@ -137,7 +145,7 @@ function renderPlan(res) {
     });
     L.polyline(pts, { color: colors[ri % 6] }).addTo(layer); all.push(...pts);
   });
-  if (all.length) map.fitBounds(all);
+  if (all.length) { map.invalidateSize(); map.fitBounds(all, { padding: [30, 30] }); }
 }
 $('plan_info').onclick = safe(async (e) => {
   const c = e.target.dataset.confirm, x = e.target.dataset.cancel;

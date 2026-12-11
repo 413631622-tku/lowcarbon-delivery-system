@@ -146,7 +146,7 @@ esg_reports(id INTEGER PK, report_no TEXT UNIQUE NOT NULL, total_orders INTEGER 
 ## 5. Seed data (`src/seed.js`, `npm run seed`)
 - Deterministic-ish: seeded RNG (mulberry32, seed 413631622) so re-running gives the same data.
 - 500 simulated orders: store_name `模擬店家 N`, recipient `模擬收件人 N`,
-  store lat/lng random in Tamsui/Taipei: lat 25.02–25.30, lng 121.40–121.57;
+  store lat/lng random in Taipei city centre (land only): lat 25.03–25.10, lng 121.50–121.58;
   each recipient is placed within ~2 km of its own store (reviewer fix 2026-12-11:
   independent random points gave unrealistic ~15 km direct legs).
   Statuses: mostly `delivered`, some `pending`/`assigned`.

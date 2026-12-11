@@ -12,7 +12,12 @@ function mulberry32(a) {
 }
 const rnd = mulberry32(413631622);
 const between = (a, b) => Math.round((a + rnd() * (b - a)) * 1e6) / 1e6;
-const LAT = [25.02, 25.30], LNG = [121.40, 121.57];
+// Land-only simulated area: Taipei city centre (lat 25.03–25.10, lng 121.50–121.58).
+// The previous box (25.02–25.30, 121.40–121.57) covered the Taiwan Strait west of
+// Tamsui and the north-coast mountains, so random points landed in the sea and
+// off the visible map. Taipei centre is all land / streets, so every point
+// stays on the map and delivery distances are realistic (~1–2 km per order).
+const LAT = [25.03, 25.10], LNG = [121.50, 121.58];
 const now = new Date().toISOString();
 
 const run = db.transaction(() => {
@@ -26,8 +31,8 @@ const run = db.transaction(() => {
     // (Previously store and recipient were independent random points across
     // the whole area, giving unrealistic ~15 km direct legs.)
     const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-    const rLat = clamp(sLat + (rnd() - 0.5) * 0.04, ...LAT);
-    const rLng = clamp(sLng + (rnd() - 0.5) * 0.04, ...LNG);
+    const rLat = clamp(sLat + (rnd() - 0.5) * 0.03, ...LAT);
+    const rLng = clamp(sLng + (rnd() - 0.5) * 0.03, ...LNG);
     const status = p < 0.8 ? 'delivered' : p < 0.9 ? 'pending' : 'assigned';
     const no = `SIM-${String(n).padStart(5, '0')}`;
     if (db.prepare('SELECT 1 FROM simulated_orders WHERE order_no=?').get(no)) continue;
