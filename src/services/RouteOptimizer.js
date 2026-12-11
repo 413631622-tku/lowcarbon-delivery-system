@@ -149,7 +149,7 @@ class RouteOptimizer {
     return { route_id: route.id, route_no: route.route_no, driver_id: route.driver_id, status: route.status,
       stop_order: order, total_distance_km: distanceKm, duration_min: durationMin, stops,
       geometry: road.geometry, road_following: roadFollowing, driver_leg_km: driverLegKm,
-      algorithm: ALGORITHM + (roadFollowing ? ' + OSRM 道路距離' : ' + 直線距離（道路服務暫時無法使用）') };
+      algorithm: ALGORITHM + (roadFollowing ? ' + OSRM 機車路線（避開高速公路與快速道路，走平面道路）' : ' + 直線距離（道路服務暫時無法使用）') };
   }
 
   /** P0-3: refuse to plan the exact same order set twice. */

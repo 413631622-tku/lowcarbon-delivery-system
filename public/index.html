@@ -63,7 +63,7 @@
   <div class="tscroll"><table id="dt"></table></div></section>
 
 <section id="plan"><h2>路徑規劃</h2>
-  <p class="hint">① 勾選至少 5 筆「待處理」訂單 → ② 選擇外送員 → ③ 按「規劃路徑」→ ④ 在地圖上確認路線 → ⑤ 按「確認路線」。路線從外送員目前位置出發（若有位置資料），先前往第一家店；基準以同一出發點計算。未選外送員或外送員無位置資料時，路線從第一家店開始。</p>
+  <p class="hint">① 勾選至少 5 筆「待處理」訂單 → ② 選擇外送員 → ③ 按「規劃路徑」→ ④ 在地圖上確認路線 → ⑤ 按「確認路線」。路線從外送員目前位置出發（若有位置資料），先前往第一家店；基準以同一出發點計算。未選外送員或外送員無位置資料時，路線從第一家店開始。本系統為機車外送，路線避開高速公路與快速道路，走平面道路。</p>
   <form class="inline" id="pf">
     <label>外送員<select id="p_driver"></select></label>
     <label class="check"><input type="checkbox" id="p_force">強制備援</label>
@@ -85,7 +85,7 @@
   <div class="tscroll" style="max-height:320px"><table id="pt"></table></div></section>
 
 <section id="carbon"><h2>碳排估算</h2>
-  <p class="hint">排放 ＝ 里程 × 0.078 kgCO2e/km；油耗 ＝ 里程 ÷ 52 km/L。基準＝每筆訂單各自從路線起點往返一趟（起點→店家→收件人→起點）的距離總和 × 0.078；減碳量 ＝ 基準 − 排放。只有「已確認」的路線可以估算；每條路線僅一筆估算，重複按會回傳同一筆。</p>
+  <p class="hint">排放 ＝ 里程 × 0.078 kgCO2e/km；油耗 ＝ 里程 ÷ 52 km/L。基準＝每筆訂單各自從路線起點往返一趟（起點→店家→收件人→起點）的距離總和 × 0.078；減碳量 ＝ 基準 − 排放。路線與基準皆為機車路線，避開高速公路與快速道路，走平面道路，兩邊口徑一致。只有「已確認」的路線可以估算；每條路線僅一筆估算，重複按會回傳同一筆。</p>
   <h3>路線</h3>
   <p><label class="check"><input type="checkbox" id="rt_show_cancelled"> 顯示已取消的路線</label> <span id="rt_note" class="hint"></span></p>
   <div class="tscroll"><table id="rt"></table></div>
@@ -104,7 +104,7 @@
   <div class="tscroll"><table id="ft"></table></div>
   <div id="factor_roles"></div></section>
 </main>
-<footer>本系統所有訂單皆為模擬資料，非真實外送訂單。地圖：OpenStreetMap；道路路線：OSRM 公開示範伺服器（失敗時退回直線示意）。</footer>
+<footer>本系統所有訂單皆為模擬資料，非真實外送訂單。地圖：OpenStreetMap；道路路線：FOSSGIS OSRM 自行車 profile 作為機車路線近似，避開高速公路與快速道路、走平面道路（失敗時退回直線示意）。</footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="/app.js"></script>
 </body></html>

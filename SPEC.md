@@ -95,8 +95,15 @@ esg_reports(id INTEGER PK, report_no TEXT UNIQUE NOT NULL, total_orders INTEGER 
   Error message must say 至少 5 筆訂單 and which order is missing coordinates.
 - Distance: haversine km between two lat/lng points, used for ORDERING (nearest by
   full leg cost cur -> store -> recipient) and cached in `road_network_matrix`.
-  Final route distance/geometry come from OSRM (public demo server, no API key,
-  5 s timeout): one call through the ordered stops; on any failure fall back to
+  Final route distance/geometry come from OSRM (FOSSGIS server
+  routing.openstreetmap.de, routed-bike profile, no API key, 5 s timeout):
+  delivery is by motorcycle, which cannot use highways/expressways
+  （高速公路／快速道路）, so the bike profile is used as a motorcycle-route
+  approximation avoiding highways/expressways and using surface roads
+  （機車路線，避開高速公路與快速道路，走平面道路）; it is NOT a true
+  motorcycle profile (may use alleys/bike shortcuts, may avoid some major
+  surface roads scooters can use). One call through the ordered stops; on
+  any failure fall back to
   the haversine total + straight polyline and flag `road_following: false`.
   Cache OSRM leg distances in `road_network_matrix` as well.
 - `calculateOptimalRoutes(orders, driverId)`: nearest-neighbour multi-point bundled
@@ -131,7 +138,8 @@ esg_reports(id INTEGER PK, report_no TEXT UNIQUE NOT NULL, total_orders INTEGER 
     route, so every estimate showed negative reduction. The midterm doc does
     not define the baseline formula; round-trip-per-order is the standard
     comparison and is documented in CarbonCalculator.js and README.)
-    Baseline distances use OSRM road distances (one call per order), falling
+    Baseline distances use the same OSRM motorcycle-route approximation
+    (one call per order; avoids highways/expressways, surface roads), falling
     back to haversine per order — same unit as the route distance.
   - Only `confirmed` routes can be estimated (draft returns 400).
   - INSERT one `carbon_estimates` row per route (1-to-1 with delivery_routes).

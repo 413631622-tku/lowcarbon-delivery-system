@@ -227,7 +227,7 @@ function renderPlanInfo(res) {
   h += res.routes.map((r) => {
     const badge = r.road_following === false
       ? `<span class="road-badge straight">直線示意（道路服務暫時無法使用）</span>`
-      : `<span class="road-badge">沿道路行駛（OSRM）</span>`;
+      : `<span class="road-badge">機車路線：沿平面道路行駛，避開高速公路與快速道路（OSRM）</span>`;
     let line = `<div>路線 ${esc(r.route_no)}（${r.total_distance_km} km，狀態 ${pill(r.status)}） ${badge}${r.driver_leg_km ? ` <span class="hint">含外送員前往第一家店 ${r.driver_leg_km} km</span>` : ''}`;
     if (r.status === 'draft') line += ` <button data-confirm="${r.route_id}" class="primary">確認路線</button> <button data-cancel="${r.route_id}">取消路線</button>`;
     else if (r.status === 'confirmed') line += ` <button data-goto-carbon="${r.route_id}" class="primary">下一步：去估算碳排</button> <button data-cancel="${r.route_id}">取消確認（退回草稿）</button>`;
@@ -238,7 +238,7 @@ function renderPlanInfo(res) {
   $('plan_legend').innerHTML = '<b>圖例</b>' +
     '<div class="legend-item"><span class="dot-rec">1</span> 收件人（紅色數字＝停靠順序）</div>' +
     '<div class="legend-item"><span class="dot-store"></span> 店家（黑點）</div>' +
-    '<div class="legend-item"><span class="line-sample"></span> 規劃路線（沿道路行駛；道路服務不可用時改為直線示意）</div>';
+    '<div class="legend-item"><span class="line-sample"></span> 規劃路線（機車路線，沿平面道路行駛，避開高速公路與快速道路；道路服務不可用時改為直線示意）</div>';
   const stopsHtml = res.routes.map((r) => `<h4>路線 ${esc(r.route_no)}</h4><ol>` +
     r.stops.map((s) => `<li>#${s.seq} ${esc(s.order_no)}：${esc(s.store.name)} → ${esc(s.recipient.name)}（本段 ${s.leg_distance_km} km）</li>`).join('') + '</ol>').join('');
   $('plan_stops').innerHTML = stopsHtml;
