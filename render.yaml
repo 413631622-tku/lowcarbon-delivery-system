@@ -1,0 +1,22 @@
+# Render Blueprint for lowcarbon-delivery-system
+# Deploy via Render Dashboard > New > Blueprint, connect repo 413631622-tku/lowcarbon-delivery-system.
+# Free tier has an ephemeral filesystem, so startCommand re-runs the idempotent
+# seed on every start: if data/app.db is lost on a restart/redeploy, the 500
+# simulated orders, 5 drivers, 2 factors and 2 demo users are recreated.
+# Routes/estimates/reports created during a demo are NOT preserved across restarts
+# on the free tier — that is a known free-tier limitation, documented in README.
+services:
+  - type: web
+    name: lowcarbon-delivery-system
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm run seed && npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DB_PATH
+        value: data/app.db

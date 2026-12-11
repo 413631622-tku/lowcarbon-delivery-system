@@ -62,6 +62,12 @@ npm test         # 煙霧測試（使用暫存資料庫）
 ## 不做實體刪除規則
 `carbon_estimates`、`esg_reports` 不做實體刪除，DELETE 僅設定 `deleted_at`。碳排係數以 `is_active=0` 停用。訂單、外送員只有在沒有任何碳排估算關聯時才可刪除，否則回應 400。
 
+## 部署到 Render（公開連結）
+- Render Dashboard > New > Blueprint，連接 `413631622-tku/lowcarbon-delivery-system`，使用本專案的 `render.yaml`。
+- Build：`npm install`；Start：`npm run seed && npm start`（免費方案檔案系統為暫時性，每次啟動都會重新執行可重複的種子資料，500 筆模擬訂單、5 位外送員、2 個係數、2 個示範帳號都會重建；示範期間建立的路線／估算／報告在重啟後不會保留，這是免費方案的已知限制）。
+- 環境變數由 `render.yaml` 設定：`NODE_ENV=production`、`SESSION_SECRET`（自動產生）、`DB_PATH=data/app.db`；`PORT` 由 Render 自動注入。
+- 部署完成後以 `admin / admin123` 登入測試，確認儀表板顯示 500 筆訂單。
+
 ## Postgres / MySQL 移植備註
 - SQLite 型別 INTEGER / REAL / TEXT 可對應至對應的整數 / 浮點 / 文字型別。
 - `delivery_routes.stop_order`（JSON 文字）可改為 JSON / JSONB。
