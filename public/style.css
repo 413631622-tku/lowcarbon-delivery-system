@@ -37,9 +37,12 @@ h3{color:var(--green-deep);margin:18px 0 8px}
 p.hint{margin:6px 0}
 /* Dashboard hero metrics: carbon numbers are the hero */
 .hero{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:12px 0}
-.card{background:var(--card);padding:14px 18px;border-radius:12px;box-shadow:0 1px 4px #0001;border-top:4px solid var(--leaf)}
+.card{background:var(--card);padding:14px 18px;border-radius:12px;box-shadow:0 1px 4px #0001;border-top:4px solid #cbd5d1}
 .card.hero-reduction{border-top-color:var(--green);background:linear-gradient(180deg,#e8f5e9,#fff)}
-.card b{display:block;font-size:28px;color:var(--green-deep);line-height:1.2}
+.card.card-emission{border-top-color:var(--amber);background:linear-gradient(180deg,#fffbeb,#fff)}
+.card b{display:block;font-size:28px;color:var(--ink);line-height:1.2}
+.card.hero-reduction b{color:var(--green-deep)}
+.card.card-emission b{color:var(--amber)}
 .card b .unit{font-size:14px;color:var(--muted);font-weight:normal}
 .card .card-label{font-size:14px;color:var(--muted)}
 .demo-box{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;background:var(--green-soft);border:1px solid var(--green-line);border-radius:12px;padding:14px 18px;margin:14px 0}

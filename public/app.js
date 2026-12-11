@@ -43,10 +43,10 @@ $('logout').onclick = async () => { await api('POST', '/api/auth/logout').catch(
 // ---- dashboard
 const loadDash = safe(async () => {
   const d = await api('GET', '/api/carbon/dashboard');
-  const card = (label, v, unit, hero) => `<div class="card${hero ? ' hero-reduction' : ''}"><span class="card-label">${label}</span><b>${v} <span class="unit">${unit}</span></b></div>`;
+  const card = (label, v, unit, kind) => `<div class="card${kind ? ' card-' + kind : ''}${kind === 'reduction' ? ' hero-reduction' : ''}"><span class="card-label">${label}</span><b>${v} <span class="unit">${unit}</span></b></div>`;
   $('cards').innerHTML =
-    card('總減碳', d.total_reduction_kg, 'kgCO₂e', true) +
-    card('總排放', d.total_emission_kg, 'kgCO₂e') +
+    card('總減碳', d.total_reduction_kg, 'kgCO₂e', 'reduction') +
+    card('總排放', d.total_emission_kg, 'kgCO₂e', 'emission') +
     card('總距離', d.total_distance_km, 'km') +
     card('路線數', d.total_routes, '條') +
     card('模擬訂單數', d.total_orders, '筆');
