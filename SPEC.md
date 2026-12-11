@@ -114,11 +114,10 @@ esg_reports(id INTEGER PK, report_no TEXT UNIQUE NOT NULL, total_orders INTEGER 
   max 3, solve each group with calculateOptimalRoutes, return the grouped routes and
   `fallback: true, reason` in the response. Add a query/body flag `force_fallback: true`
   so the fallback path can be demonstrated/tested without waiting 5s.
-- Route status operations: confirm a draft route (draft -> confirmed), cancel a route
-  (confirmed/draft -> cancelled), and cancel-to-draft is NOT allowed once confirmed
-  except via cancel; cancelling a confirmed route sets status `cancelled`
-  (the design's "取消轉為草稿" is implemented as: a draft route can be cancelled;
-  document this mapping in README).
+- Route status operations: confirm a draft route (draft -> confirmed); cancel a
+  confirmed route returns it to draft (取消轉為草稿，per the midterm design);
+  cancel a draft route sets status `cancelled`. Cancelling a confirmed route
+  returns its still-`assigned` orders to `pending`.
 
 ### 4.2 CarbonCalculator (`services/CarbonCalculator.js`)
 - `estimateRouteEmission(route, factor)`: read the ACTIVE CarbonFactor row.

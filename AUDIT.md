@@ -278,3 +278,145 @@
 - Render 免費方案重啟後資料庫重置（啟動時重新種子），示範資料不保留。
 - Live 站目前有 510 份重複 ESG 報告與 5 條測試路線，皆為測試資料；
   下次重新部署後資料庫會以乾淨種子重建（Render 啟動時 `npm run seed`）。
+
+
+---
+
+# 第二部分 — 全專案對照審查（2026-12-11，依使用者要求擴大範圍）
+
+對照兩份原始文件逐項核對：
+- 期中設計 PDF `workspace/user/files/_______1_yrwd.pdf`（9 類別、4 套件、4 條依賴、方法與規則）
+- 期末驗收 PDF `workspace/user/files/__SA_________2_zsux.pdf`（2027-01-06 12:00、文件 50%＋影片 50%）
+- 驗證方式：程式碼 grep＋ live 站 curl＋手算。圖表（Use Case／Activity／Class／Sequence／CRUD／Package 圖）皆為 PDF 內嵌圖片，文字抽取僅得標題，圖內細節無法驗證——以下只認列文字可驗證的部分，圖內細節列為「無法驗證」。
+
+## 一、期中設計對照：類別、方法、規則
+
+### 類別清單（9 核心＋2 額外）——全部通過
+| 類別 | 位置 | 驗證 |
+|---|---|---|
+| RouteOptimizer（控制） | `src/services/RouteOptimizer.js` | ✓ 存在，唯一控制類別 |
+| CarbonCalculator（控制） | `src/services/CarbonCalculator.js` | ✓ 存在，唯一控制類別 |
+| SimulatedOrder | `src/models/SimulatedOrder.js` | ✓ |
+| DeliveryDriver | `src/models/DeliveryDriver.js` | ✓ |
+| RoadNetworkMatrix | `src/models/RoadNetworkMatrix.js` | ✓（haversine＋快取；OSRM 道路距離亦寫入同一快取，見 B12） |
+| DeliveryRoute | `src/models/DeliveryRoute.js` | ✓ |
+| CarbonFactor | `src/models/CarbonFactor.js` | ✓（環境部係數＋生效日） |
+| CarbonEstimate | `src/models/CarbonEstimate.js` | ✓（油耗、基準、減碳比率；與 DeliveryRoute 1—1，`route_id UNIQUE`） |
+| ESGReport | `src/models/ESGReport.js` | ✓（累計減碳總量、節省里程） |
+| User（額外） | `src/models/User.js` | 設計外新增：登入與角色所需，已於 README 說明，非偏離 |
+| DispatchUI（額外） | `public/` | 設計外新增：前端邊界類別，已於 README 說明，非偏離 |
+| osrm.js（工具模組，非類別） | `src/services/osrm.js` | 新增：OSRM 呼叫封裝，非期中類別，不計入 9 類別；不改 package 劃分 |
+
+### 方法清單——除兩項已修正外全部通過
+| 方法（期中） | 實作位置 | 驗證 |
+|---|---|---|
+| `validateOrderBatch()` | RouteOptimizer | ✓ 至少 5 筆＋座標完整，錯誤訊息含「至少 5 筆訂單」 |
+| `validateCoordinates()`（Sequence 步驟 3–4） | RouteOptimizer | **C2 已修正**：原先無此具名方法，座標檢核寫在 `validateOrderBatch` 內；現已抽出為獨立方法並由 `validateOrderBatch` 呼叫 |
+| `calculateOptimalRoutes()` | RouteOptimizer | ✓ 最近鄰居法＋OSRM 道路距離（見 A1） |
+| `applyFallbackClustering()` | RouteOptimizer | ✓ ＞5 秒或 ＞12 筆時每組最多 3 筆；`force_fallback` 可示範 |
+| `getDistance()`（Sequence 步驟 8–9） | RouteOptimizer | ✓ haversine＋`road_network_matrix` 快取 |
+| `estimateRouteEmission(route, factor)` | CarbonCalculator | ✓ 簽章與期中一致（`route: DeliveryRoute, factor: CarbonFactor`）；僅已確認路線可估算（新增守門，見 A8） |
+| `generateESGReport()` | CarbonCalculator | ✓ 累計 ≥500 筆才產生；防重複（見 A3） |
+
+### 規則與閾值——全部通過（數字以程式碼常數驗證）
+| 規則 | 期中 | 實作 | 驗證 |
+|---|---|---|---|
+| 最少訂單 | 至少 5 筆 | `MIN_ORDERS = 5` | ✓ smoke test：4 筆回 400 |
+| 備援觸發 | 運算逾 5 秒或複雜度過高 | `FALLBACK_MS = 5000`，`FALLBACK_MAX_ORDERS = 12` | ✓ smoke test：force_fallback 拆成每組 ≤3 |
+| 備援分群上限 | 單次併單上限 3 單 | `GROUP_SIZE = 3` | ✓ 同上 |
+| ESG 門檻 | 累計 500 筆 | `ESG_THRESHOLD = 500` | ✓ smoke test：未滿回 400；live 500／500 |
+| 碳領域不開放物理刪除 | carbon.domain 遵循稽核留存 | estimates／reports 為 `deleted_at` 軟刪除；係數為 `is_active=0` 停用 | ✓ 見下方軟刪除矩陣 |
+| 兩控制類別解耦 | routing.optimization 與 carbon.analytics 無直接依賴 | RouteOptimizer 與 CarbonCalculator 互不 import；前端先取路線再呼叫估算 | ✓ grep：services 間無互相引用 |
+
+### 套件依賴（4 條單向）——全部通過（以 require 驗證）
+| # | 依賴 | 驗證 |
+|---|---|---|
+| 1 | routing.optimization ..> dispatch.domain | RouteOptimizer require SimulatedOrder、RoadNetworkMatrix、DeliveryRoute（＋db）✓ |
+| 2 | carbon.analytics ..> carbon.domain | CarbonCalculator require CarbonFactor、CarbonEstimate、ESGReport ✓ |
+| 3 | carbon.analytics ..> dispatch.domain | CarbonCalculator require DeliveryRoute、SimulatedOrder（baseline 與門檻檢核）✓ |
+| 4 | carbon.domain ..> dispatch.domain | CarbonEstimate 以 `route_id` FK 參照 DeliveryRoute（1—1，`route_id UNIQUE`）✓；models 不 import services，反向依賴為零 ✓ |
+| — | 無環（DAG） | 依賴方向皆為 Application→Domain 或 Domain 內部單向；無循環 ✓ |
+
+### 本次對照新發現的偏離（C1–C5，皆已修正）
+- **C1（P1，已修正）：「取消轉為草稿」實作與期中設計不符。**期中 PDF 第三節 DeliveryRoute 職責寫明「執行派單確認或取消轉為草稿之狀態操作」，Sequence 亦提及「轉草稿」；舊實作是已確認路線取消後變「已取消」，永不回草稿。已改為：已確認取消 → 退回草稿（其 assigned 訂單改回 pending）；草稿取消 → 已取消。前端按鈕改為「取消確認（退回草稿）」／「取消路線」；README、SPEC、smoke test（新增 3 項檢查：退回草稿、訂單回 pending、重新確認）同步更新。
+- **C2（P2，已修正）：缺少具名方法 `validateCoordinates()`**（見上表）。
+- **C3（P1，已修正）：ESGReport「支援匯出摘要報表」未實作。**期中 PDF 第三節 carbon.domain 職責包含「支援匯出摘要報表」，舊系統只有列表＋JSON 詳情，無任何匯出。已在詳情卡片加「下載摘要 (.txt)」按鈕（報告編號、台灣時間、總單數、總里程、總排放、總減碳、節省距離、統計期間）。
+- **C4（文件，已修正）：TEST_LOG.md §5 過時。**寫著「瀏覽器點測尚未測試、部署不在範圍」，實際兩者皆已於 2026-12-11 完成；已更新為補記事實，並註明第 7 節修正尚未重新部署、部署後需再點測。
+- **C5（文件，註記）：SPEC.md §0「Do NOT push / Do NOT create the remote repo」已過時。**該指示是給 agy 建置當時的；repo 已於 2026-12-11 經使用者同意建立並推送（學校帳號 413631622-tku）。SPEC 保留為建置規格原文，此處註記即可，不改原文。
+- **已確認為「文件化澄清、非偏離」**：基準公式（期中未定義，採往返比較基準，已於 README／CarbonCalculator 註解說明）；額外 User／DispatchUI 類別（期末要求 UI＋登入所需）；OSRM 道路距離（期中只說「路網距離」，未規定直線或道路；改沿路走是使用者明確批准的修正，失敗退回直線並標示）。
+
+## 二、期末驗收對照：檢查清單
+
+| # | 驗收要求（期末 PDF） | 狀態 | 證據／備註 |
+|---|---|---|---|
+| 1 | 2027-01-06（三）12:00 前上傳 PDF 至 iClass，逾時不候、不補考 | 尚未開始 | 報告尚未撰寫；使用者須自行上傳（Ganganji 不代交） |
+| 2 | 成績＝文件 50%＋影片 50% | 尚未開始 | 同上 |
+| 3 | 系統須含 UI＋資料庫 | 通過 | UI：7 頁籤單頁應用（public/）；DB：SQLite 8 張表（src/db.js，與 SPEC §3 一致） |
+| 4 | 文件須含 use case、ER-D、class diagram、sequence diagram、deployment diagram 等 | 尚未開始 | 屬報告文件工作；系統端已備齊對應實作（9 類別、ERD 可由 schema 產生） |
+| 5 | 可用 vibe coding | 通過 | 本系統即以 vibe coding 實作（agy＋審查） |
+| 6 | 報告目錄壹–陸（緒論／相關技術／概要設計／開發工具／實作及實驗結果／結論及未來發展） | 尚未開始 | 報告撰寫時依此目錄；概要設計需含 Use Case、Activity、Class、ERD、Deployment、狀態圖、甘特圖 |
+| 7 | 報告第 1 頁：組員名單與詳細分工表＋貢獻度 | 尚未開始（待使用者） | 使用者已說：貢獻度先不寫、另有一位組員（姓名未說）、不要先分工。**需使用者提供第 4 位組員與分工才能寫** |
+| 8 | 報告第 1 頁：操作展示影片 URL（YouTube 不公開或雲端硬碟可檢視） | 尚未開始 | 影片尚未錄製；須待部署確認後錄製 |
+| 9 | 報告第 1 頁：GitHub 儲存庫 URL | 通過（待寫入報告） | https://github.com/413631622-tku/lowcarbon-delivery-system（公開） |
+| 10 | 報告第 1 頁：系統測試入口 URL＋預設測試帳密（含管理員／一般使用者） | 通過（待寫入報告） | https://lowcarbon-delivery-system.onrender.com；admin／admin123、demo／demo123 |
+| 11 | 報告檔名：`組別_專題名稱_期末報告.pdf`；內文必備：專題簡介與痛點、系統架構圖、ERD、核心功能、啟動與操作手冊（附截圖） | 尚未開始 | 報告撰寫時遵守；操作手冊截圖須取自部署後的公開站 |
+| 12 | 影片最多 12 分鐘，須含完整核心功能操作＋口白或字幕，嚴禁僅 PPT 錄音，須清楚呈現系統實際運行畫面；內容含設計、實際運作、未來展望 | 尚未開始 | 須錄真實操作畫面；一鍵示範按鈕可讓錄影流程順暢 |
+| 13 | 影片連結須「知道連結者皆可檢視」（將公告 iClass 供全班觀摩） | 尚未開始 | 上傳時確認權限 |
+| 14 | GitHub：全部程式碼＋README 完整上傳；若 private 須加老師 cpyoue 為 Collaborator | 通過 | Repo 公開（故不需加 collaborator）；34 個追蹤檔案含 README、SPEC、AUDIT、TEST_LOG、render.yaml；無 .env、無密碼／API Key（見三、資安檢查） |
+| 15 | 嚴禁上傳資料庫帳密、API Key、Token；.gitignore 排除 .env，提供 .env.example | 通過 | .gitignore 含 node_modules/、data/*.db、.env；.env.example 僅佔位值；追蹤檔案掃描無真實機密 |
+| 16 | Type A：部署至雲端平台，提供公開 URL，評分期間（至成績公布）皆可連線；嚴禁 localhost | 通過（有風險，見備註） | Render 免費方案 Live（新加坡）；**風險**：免費方案久未使用會休眠，首次開啟需 30–60 秒喚醒；另 GitHub App 未連接，推送後不會自動重新部署，須手動重新部署。建議評分前確認服務為 Live 且重新部署為最新版 |
+| 17 | 跨機零設定測試：未安裝開發環境的電腦／手機實際點開 URL，確認無權限／缺套件／閃退 | 尚未開始（部分） | 使用者手機／電腦已點開操作過；但「未安裝開發環境的乾淨裝置」正式測試尚未做——部署最新版後須補做（手機＋另一台電腦） |
+| 18 | 期末當週不須到校，線上書面＋影片審查 | — | 流程要求，無系統工作 |
+
+## 三、API 權限矩陣（live 驗證＋ smoke test）
+| API | 未登入 | demo（一般） | admin |
+|---|---|---|---|
+| POST /api/auth/login | 200（帳密正確） | 200 | 200 |
+| GET /api/orders、/drivers、/routes、/factors、/carbon/estimates、/carbon/dashboard、/esg/reports | 401 | 200 | 200 |
+| POST /api/orders、/drivers、/routes/plan、/routes/:id/confirm、/cancel、/carbon/estimate | 401 | 200（符合設計：一般使用者可操作） | 200 |
+| POST／PUT／DELETE /api/factors | 401 | **403**（live 驗證） | 200 |
+| POST /api/esg/generate | 401 | **403**（live＋smoke 驗證） | 201／400／409 |
+| DELETE /api/orders、/drivers | 401 | 200（受關聯守門限制，見 A8／B3） | 200 |
+| 登入後 session id 重新產生（防 session fixation） | — | ✓（本次新增，auth.js `regenerate`） | ✓ |
+
+## 四、計算手算驗證（live 資料，2026-12-11）
+- RT-20261211-004：16.33 km × 0.078 ＝ 1.27374 kg ＝ 估算排放 ✓；基準（haversine 往返）40.455 km × 0.078 ＝ 3.155489 kg ＝ 基準排放 ✓；減碳 1.881749 kg ✓。
+- RT-20261211-003：29.09 × 0.078 ＝ 2.26902 ✓；基準 68.666 km → 5.355933 ✓。
+- RT-20261211-005：29.151 × 0.078 ＝ 2.273778 ✓；基準 71.083 km → 5.544472 ✓。
+- ESG saved distance：基準總和 180.204 km − 里程總和 74.571 km ＝ 105.633 km，live ESG 報告為 105.632763 km（四捨五入一致）✓。
+- 本機 OSRM 驗證（第 7 節）：道路 26.498 km vs 同順序直線 15.910 km；幾何折線長 26.509 km ≈ 回傳總距離 ✓；排放 26.498 × 0.078 ＝ 2.066844 ✓；油耗 26.498 ÷ 52 ＝ 0.509577 ✓；道路基準 57.14 km → 4.456842 ✓；減碳 53.6% ✓。
+- 注意：live 現有 3 筆估算為 OSRM 修正「前」產生，基準為 haversine；重新部署後新產生的估算將使用道路基準，數字會與舊的不同——屬預期行為，報告中須說明口徑（見 README）。
+
+## 五、種子資料真實性（live 500 筆驗證）
+- 店家緯度 25.030046–25.099956、經度 121.500099–121.579873，全部落在台北市中心陸地範圍內；收件人亦全部在框內。
+- 店家→收件人直線距離：平均 1.173 km，最大 2.178 km，僅 7／500 筆超過 2 km（框邊夾取所致，仍屬合理外送距離）。
+- 狀態分布：delivered 395、assigned 55、pending 50——待處理 50 筆足夠示範（一次示範用 5 筆）。
+- 殘留限制：店名／收件人皆為「模擬店家 N／模擬收件人 N」流水名稱，無真實地址文字；地圖上只能看到座標與路名，報告中須說明為模擬資料。
+
+## 六、軟刪除矩陣（程式碼＋ smoke test）
+| 資料 | DELETE 行為 | 驗證 |
+|---|---|---|
+| carbon_estimates | 設 `deleted_at`，列表排除 | ✓ smoke：刪除後列表為空 |
+| esg_reports | 設 `deleted_at`，列表排除 | ✓ 程式碼；smoke 未覆蓋（手動：live 510 筆皆未刪除） |
+| carbon_factors | `is_active=0`（無 deleted_at 欄位） | ✓ 程式碼＋README 註明 |
+| simulated_orders | 實體刪除，但有估算或被未取消路線引用時回 400 | ✓ smoke（兩種情況皆 400） |
+| delivery_drivers | 實體刪除，但有估算關聯時回 400；否則將其路線 driver_id 設 NULL | ✓ 程式碼；smoke 未覆蓋刪除路徑 |
+| delivery_routes | 無 DELETE API；僅狀態流轉（draft／confirmed／cancelled）＋超時重算時刪除草稿列 | ✓ 程式碼 |
+
+## 七、本次對照新增修正（C1–C3，見上文）與測試
+- C1 取消轉為草稿、C2 validateCoordinates、C3 ESG 匯出摘要、登入 session regenerate。
+- `npm test`：**26／26 PASS**（原 23 項＋新增 3 項：退回草稿、訂單回 pending、重新確認）。
+- 實機端對端（本機乾淨種子庫）：規劃 → 確認 → 取消（→草稿、訂單回 pending）→ 草稿估算 400 → 重新確認 → 估算 200（排放 2.066844 kg，與第 7 節相同路線數字一致）。
+- 前端靜態對照重跑：`public/app.js` 使用的 id（含新增的 `esg_dl`）皆存在於 HTML；`ESG_DETAIL` 變數用於下載摘要。
+- 測試後本機資料庫已重建為乾淨種子狀態（500／5／2／2，0 路線／估算／報告）。
+
+## 八、殘留 P2（本次不修）
+- P2-1 分頁不改變網址、瀏覽器上一頁無法回到某分頁（hash 路由，架構改動）。
+- P2-2 係數頁無編輯 UI（API 支援管理員修改；係數為評分固定參數，維持唯讀較安全）。
+- P2-3 ESG 報告無 PDF 匯出（僅 .txt 摘要下載；正式 PDF 屬報告文件工作）。
+- P2-4 外送員無編輯 UI（僅新增／刪除）。
+- P2-5 `POST /api/routes/plan` 接受任何非取消訂單（含已送達者）；期中 `validateOrderBatch` 只規定筆數與座標，故不另加狀態守門，UI 僅列出待處理訂單。
+- P2-6 備援觸發（＞5 秒）以 async OSRM 計時：OSRM 慢時可能誤觸發分群，隨後各組仍以 OSRM 規劃；屬可接受的保守行為。
+- P2-7 `express-session` 預設 MemoryStore（單一進程示範系統；Render 免費方案僅一個執行個體，可接受）。
+- P2-8 OSRM 公開示範伺服器無 SLA；失敗退回直線並標示（見第一部分 P2-7）。
+- P2-9 Live 站現有 510 份重複 ESG 報告與 5 條測試路線為測試資料；下次 Render 重新部署時以乾淨種子重建。

@@ -71,6 +71,12 @@ async function waitUp(srv) {
     check('confirm draft route', r.status === 200 && r.json.route.status === 'confirmed');
     r = await call('GET', '/api/orders/' + ids[0]);
     check('confirmed route marks its orders assigned', r.json.order?.status === 'assigned', JSON.stringify(r.json));
+    r = await call('POST', '/api/routes/' + route.route_id + '/cancel');
+    check('cancel confirmed route returns it to draft (取消轉為草稿)', r.status === 200 && r.json.route.status === 'draft', JSON.stringify(r.json));
+    r = await call('GET', '/api/orders/' + ids[0]);
+    check('cancelled-back-to-draft route returns orders to pending', r.json.order?.status === 'pending', JSON.stringify(r.json));
+    r = await call('POST', '/api/routes/' + route.route_id + '/confirm');
+    check('re-confirm draft route', r.status === 200 && r.json.route.status === 'confirmed');
     r = await call('DELETE', '/api/orders/' + ids[0]);
     check('order referenced by a route cannot be deleted (400)', r.status === 400, JSON.stringify(r.json));
     r = await call('POST', '/api/carbon/estimate', { route_id: route.route_id });

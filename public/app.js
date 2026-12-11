@@ -216,7 +216,7 @@ function renderPlanInfo(res) {
       : `<span class="road-badge">沿道路行駛（OSRM）</span>`;
     let line = `<div>路線 ${esc(r.route_no)}（${r.total_distance_km} km，狀態 ${pill(r.status)}） ${badge}`;
     if (r.status === 'draft') line += ` <button data-confirm="${r.route_id}" class="primary">確認路線</button> <button data-cancel="${r.route_id}">取消路線</button>`;
-    else if (r.status === 'confirmed') line += ` <button data-goto-carbon="${r.route_id}" class="primary">下一步：去估算碳排</button> <button data-cancel="${r.route_id}">取消路線</button>`;
+    else if (r.status === 'confirmed') line += ` <button data-goto-carbon="${r.route_id}" class="primary">下一步：去估算碳排</button> <button data-cancel="${r.route_id}">取消確認（退回草稿）</button>`;
     else line += ` <span class="hint">已取消</span>`;
     return line + '</div>';
   }).join('');
@@ -261,8 +261,8 @@ $('plan_info').onclick = safe(async (e) => {
     updatePickCount(); loadPlan();
   }
   if (x) {
-    await api('POST', `/api/routes/${x}/cancel`, null, '取消路線');
-    if (LAST) { LAST.routes.forEach((r) => { if (String(r.route_id) === String(x)) r.status = 'cancelled'; }); renderPlanInfo(LAST); }
+    const j = await api('POST', `/api/routes/${x}/cancel`, null, '取消路線');
+    if (LAST && j.route) { LAST.routes.forEach((r) => { if (String(r.route_id) === String(x)) r.status = j.route.status; }); renderPlanInfo(LAST); }
     loadPlan();
   }
 });
@@ -294,6 +294,27 @@ $('carbon').onclick = safe(async (e) => {
 
 // ---- ESG
 let ESG_REPORTS = [];
+let ESG_DETAIL = null;
+function downloadEsgSummary(r) {
+  const lines = [
+    '智慧低碳外送路徑規劃與碳排放動態估算系統 — ESG 減碳成效模擬報告摘要',
+    `報告編號：${r.report_no}`,
+    `產生時間（台灣時間）：${fmtTW(r.created_at)}`,
+    `累計模擬訂單：${r.total_orders} 筆`,
+    `總距離：${r.total_distance_km} km`,
+    `總排放：${r.total_emission_kg} kgCO2e`,
+    `總減碳：${r.total_reduction_kg} kgCO2e`,
+    `節省距離：${r.saved_distance_km} km`,
+    `統計期間：${r.period_start ? fmtTW(r.period_start) : '—'} ～ ${r.period_end ? fmtTW(r.period_end) : '—'}`,
+    '說明：數字為全部已估算路線的加總；減碳量＝基準排放 − 實際排放。本系統所有訂單皆為模擬資料。',
+  ];
+  const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${r.report_no}.txt`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
 const loadEsg = safe(async () => {
   const d = await api('GET', '/api/carbon/dashboard');
   $('esg_n').textContent = d.total_orders; $('esg_p').value = Math.min(500, d.total_orders);
@@ -318,6 +339,7 @@ $('esg_gen').onclick = safe(async () => {
   await api('POST', '/api/esg/generate', null, '產生 ESG 報告'); loadEsg();
 });
 $('esg').onclick = safe(async (e) => {
+  if (e.target.id === 'esg_dl' && ESG_DETAIL) { downloadEsgSummary(ESG_DETAIL); return; }
   if (e.target.dataset.view) {
     const r = (await api('GET', `/api/esg/reports/${e.target.dataset.view}`, null, '讀取報告')).report;
     $('gd').innerHTML = `<div class="report-card"><h3>ESG 報告 ${esc(r.report_no)}</h3><dl>
@@ -328,7 +350,9 @@ $('esg').onclick = safe(async (e) => {
       <dt>總減碳</dt><dd>${r.total_reduction_kg} kgCO₂e</dd>
       <dt>節省距離</dt><dd>${r.saved_distance_km} km</dd>
       <dt>統計期間</dt><dd>${r.period_start ? fmtTW(r.period_start) : '—'} ～ ${r.period_end ? fmtTW(r.period_end) : '—'}</dd>
-      </dl><p class="hint">數字為全部已估算路線的加總；減碳量＝基準排放 − 實際排放。</p></div>`;
+      </dl><p class="hint">數字為全部已估算路線的加總；減碳量＝基準排放 − 實際排放。</p>
+      <button id="esg_dl">下載摘要 (.txt)</button></div>`;
+    ESG_DETAIL = r;
   }
   if (e.target.dataset.del) { await api('DELETE', `/api/esg/reports/${e.target.dataset.del}`, null, '刪除報告'); loadEsg(); }
 });

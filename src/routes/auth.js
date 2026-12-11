@@ -10,8 +10,12 @@ router.post('/login', (req, res) => {
     return res.status(400).json({ ok: false, error: '請輸入帳號與密碼' });
   const u = User.verify(db, username, password);
   if (!u) return res.status(401).json({ ok: false, error: '帳號或密碼錯誤' });
-  req.session.user = { username: u.username, role: u.role };
-  res.json({ ok: true, user: req.session.user });
+  // Regenerate the session id on login (session fixation protection).
+  req.session.regenerate((err) => {
+    if (err) return res.status(500).json({ ok: false, error: '伺服器錯誤' });
+    req.session.user = { username: u.username, role: u.role };
+    res.json({ ok: true, user: req.session.user });
+  });
 });
 router.post('/logout', (req, res) => req.session.destroy(() => res.json({ ok: true })));
 router.get('/me', (req, res) => {

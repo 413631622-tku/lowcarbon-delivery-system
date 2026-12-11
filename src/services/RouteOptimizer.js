@@ -14,10 +14,8 @@ const AVG_SPEED_KMH = 30; // simulated average urban scooter speed for duration_
 const r3 = (x) => Math.round(x * 1000) / 1000;
 
 class RouteOptimizer {
-  validateOrderBatch(orders) {
-    if (!Array.isArray(orders) || orders.length < MIN_ORDERS) {
-      throw Object.assign(new Error(`路徑規劃至少 5 筆訂單（目前 ${Array.isArray(orders) ? orders.length : 0} 筆）`), { status: 400 });
-    }
+  /** Sequence Diagram 步驟 3–4：逐筆檢核訂單座標完整性。 */
+  validateCoordinates(orders) {
     for (const o of orders) {
       for (const f of ['store_lat', 'store_lng', 'recipient_lat', 'recipient_lng']) {
         if (typeof o[f] !== 'number' || !Number.isFinite(o[f])) {
@@ -26,6 +24,13 @@ class RouteOptimizer {
       }
     }
     return true;
+  }
+
+  validateOrderBatch(orders) {
+    if (!Array.isArray(orders) || orders.length < MIN_ORDERS) {
+      throw Object.assign(new Error(`路徑規劃至少 5 筆訂單（目前 ${Array.isArray(orders) ? orders.length : 0} 筆）`), { status: 400 });
+    }
+    return this.validateCoordinates(orders);
   }
 
   /** haversine km, cached in road_network_matrix */
@@ -160,21 +165,24 @@ class RouteOptimizer {
     return out;
   }
 
+  /**
+   * 取消路線（期中設計「取消轉為草稿」）：
+   * 已確認的路線取消後退回草稿（可重新確認；其已指派訂單改回待處理，
+   * 僅限仍為 assigned 者）；草稿路線取消後為已取消。
+   */
   cancelRoute(id) {
     const r = Route.get(db, id);
     if (!r) throw Object.assign(new Error('找不到路線'), { status: 404 });
     if (r.status === 'cancelled') throw Object.assign(new Error('路線已取消'), { status: 400 });
-    const wasConfirmed = r.status === 'confirmed';
-    const out = Route.setStatus(db, id, 'cancelled');
-    // Undo the confirm side-effect: orders assigned by this route go back to
-    // pending (only ones still 'assigned', never touch delivered ones).
-    if (wasConfirmed) {
+    if (r.status === 'confirmed') {
+      const out = Route.setStatus(db, id, 'draft');
       for (const oid of r.stop_order) {
         const o = Order.get(db, oid);
         if (o && o.status === 'assigned') { try { Order.update(db, oid, { status: 'pending' }); } catch (_) {} }
       }
+      return out;
     }
-    return out;
+    return Route.setStatus(db, id, 'cancelled');
   }
 }
 module.exports = new RouteOptimizer();
