@@ -41,14 +41,14 @@
   <h3>新增訂單</h3>
   <form class="inline" id="of"><input type="hidden" id="o_id">
     <label>店家名稱<input id="o_sn" placeholder="例如：模擬店家" required></label>
-    <label>店家緯度<input id="o_slat" placeholder="25.03–25.10" size="9" required></label>
-    <label>店家經度<input id="o_slng" placeholder="121.50–121.58" size="9" required></label>
+    <label>店家緯度<input id="o_slat" placeholder="例如 25.055" size="9" required></label>
+    <label>店家經度<input id="o_slng" placeholder="例如 121.545" size="9" required></label>
     <label>收件人<input id="o_rn" placeholder="例如：模擬收件人" required></label>
-    <label>收件緯度<input id="o_rlat" placeholder="25.03–25.10" size="9" required></label>
-    <label>收件經度<input id="o_rlng" placeholder="121.50–121.58" size="9" required></label>
+    <label>收件緯度<input id="o_rlat" placeholder="例如 25.055" size="9" required></label>
+    <label>收件經度<input id="o_rlng" placeholder="例如 121.545" size="9" required></label>
     <label>狀態（新增時）<select id="o_st"><option value="pending">待處理</option><option value="assigned">已指派</option><option value="delivered">已送達</option><option value="cancelled">已取消</option></select></label>
     <button type="button" id="o_rand">填入隨機座標</button><button type="submit" id="o_save" class="primary">新增</button><button type="button" id="o_reset">清除</button></form>
-  <p class="hint">座標範圍為台北市中心陸地區域（緯度 25.03–25.10，經度 121.50–121.58）。「填入隨機座標」會取店家隨機點，收件人在店家 1.5 公里內。</p>
+  <p class="hint">模擬座標只分布在三個平地市區街廓：中山／大同（緯度 25.045–25.068，經度 121.512–121.535）、松山／忠孝（25.040–25.058，121.540–121.570）、大安／信義（25.035–25.050，121.530–121.565），避開圓山／劍潭山、河濱公園與東側山地。「填入隨機座標」會在其中一區取店家點，收件人在店家約 1.5 公里內且留在同一區。</p>
 </section>
 
 <section id="drivers"><h2>外送員</h2>
@@ -56,8 +56,8 @@
     <label>姓名<input id="d_name" placeholder="例如：模擬外送員 F" required></label>
     <label>電話<input id="d_phone" placeholder="例如：0900-000-000"></label>
     <label>車輛<input id="d_veh" placeholder="燃油機車" value="燃油機車"></label>
-    <label>緯度<input id="d_lat" placeholder="25.03–25.10" size="9"></label>
-    <label>經度<input id="d_lng" placeholder="121.50–121.58" size="9"></label>
+    <label>緯度<input id="d_lat" placeholder="例如 25.055" size="9"></label>
+    <label>經度<input id="d_lng" placeholder="例如 121.545" size="9"></label>
     <label>狀態<select id="d_st"><option value="available">可用</option><option value="busy">忙碌</option><option value="offline">離線</option></select></label>
     <button class="primary">新增外送員</button></form>
   <div class="tscroll"><table id="dt"></table></div></section>

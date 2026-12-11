@@ -133,6 +133,17 @@ async function waitUp(srv) {
     check('estimate soft-deleted', r.status === 200 && !!r.json.estimate.deleted_at);
     r = await call('GET', '/api/carbon/estimates');
     check('soft-deleted estimate hidden from list', r.json.estimates.length === 0);
+    // Regression: re-estimating after a soft-delete must resurrect a live,
+    // recalculated estimate (previously getByRoute returned the deleted row,
+    // which the list hides, so the route could never be re-estimated).
+    r = await call('POST', '/api/carbon/estimate', { route_id: route.route_id });
+    check('re-estimate after soft-delete resurrects a live estimate',
+      r.status === 200 && r.json.estimate && !r.json.estimate.deleted_at
+      && Math.abs(r.json.estimate.estimated_emission_kg - route.total_distance_km * 0.078) < 1e-4
+      && Math.abs(r.json.estimate.fuel_used_l - route.total_distance_km / 52) < 1e-4,
+      JSON.stringify(r.json));
+    r = await call('GET', '/api/carbon/estimates');
+    check('resurrected estimate appears in list', r.json.estimates.length === 1 && r.json.estimates[0].route_id === route.route_id, JSON.stringify(r.json));
 
     r = await call('POST', '/api/esg/generate', null, demoCookie);
     check('ESG generate forbidden for general user (403)', r.status === 403);

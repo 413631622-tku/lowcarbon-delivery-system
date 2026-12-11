@@ -159,11 +159,16 @@ esg_reports(id INTEGER PK, report_no TEXT UNIQUE NOT NULL, total_orders INTEGER 
 ## 5. Seed data (`src/seed.js`, `npm run seed`)
 - Deterministic-ish: seeded RNG (mulberry32, seed 413631622) so re-running gives the same data.
 - 500 simulated orders: store_name `模擬店家 N`, recipient `模擬收件人 N`,
-  store lat/lng random in Taipei city centre (land only): lat 25.03–25.10, lng 121.50–121.58;
-  each recipient is placed within ~2 km of its own store (reviewer fix 2026-12-11:
-  independent random points gave unrealistic ~15 km direct legs).
+  store lat/lng random in one of three flat urban Taipei rectangles only
+  (mountain/park fix 2026-12-11, AUDIT.md Part 4): Zhongshan/Datong
+  lat 25.045-25.068, lng 121.512-121.535; Songshan/Zhongxiao
+  lat 25.040-25.058, lng 121.540-121.570; Da'an/Xinyi
+  lat 25.035-25.050, lng 121.530-121.565. The previous single rectangle
+  (25.03-25.10, 121.50-121.58) included Yuanshan/Jiantan Mountain green
+  where OSRM cannot route to the point. Each recipient is placed within
+  ~1.5 km of its own store and clamped into the store's own rectangle.
   Statuses: mostly `delivered`, some `pending`/`assigned`.
-- 5 drivers: names 模擬外送員 A–E, vehicle `燃油機車`, current position in same area,
+- 5 drivers: names 模擬外送員 A–E, vehicle `燃油機車`, current position in the same three urban rectangles,
   statuses available/busy.
 - The 2 carbon factors from §4.2 and the 2 demo users.
 - Seed is idempotent: running twice must not duplicate orders/users/factors

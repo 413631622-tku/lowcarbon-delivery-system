@@ -11,4 +11,14 @@ function create(db, e) {
   return get(db, r.lastInsertRowid);
 }
 function softDelete(db, id) { db.prepare('UPDATE carbon_estimates SET deleted_at=? WHERE id=?').run(new Date().toISOString(), id); return get(db, id); }
-module.exports = { getByRoute, get, list, create, softDelete };
+// Re-estimate after a soft-delete: resurrect the same row (route_id is
+// UNIQUE, so a fresh INSERT would fail) with recalculated values and a new
+// created_at, clearing deleted_at. The row is preserved, not physically
+// deleted, keeping the carbon-domain audit-retention principle.
+function resurrect(db, id, e) {
+  db.prepare(`UPDATE carbon_estimates SET fuel_used_l=?, baseline_emission_kg=?, estimated_emission_kg=?,
+    reduction_kg=?, reduction_rate=?, created_at=?, deleted_at=NULL WHERE id=?`)
+    .run(e.fuel_used_l, e.baseline_emission_kg, e.estimated_emission_kg, e.reduction_kg, e.reduction_rate, new Date().toISOString(), id);
+  return get(db, id);
+}
+module.exports = { getByRoute, get, list, create, softDelete, resurrect };

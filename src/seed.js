@@ -11,13 +11,38 @@ function mulberry32(a) {
   };
 }
 const rnd = mulberry32(413631622);
-const between = (a, b) => Math.round((a + rnd() * (b - a)) * 1e6) / 1e6;
-// Land-only simulated area: Taipei city centre (lat 25.03–25.10, lng 121.50–121.58).
-// The previous box (25.02–25.30, 121.40–121.57) covered the Taiwan Strait west of
-// Tamsui and the north-coast mountains, so random points landed in the sea and
-// off the visible map. Taipei centre is all land / streets, so every point
-// stays on the map and delivery distances are realistic (~1–2 km per order).
-const LAT = [25.03, 25.10], LNG = [121.50, 121.58];
+// Urban-grid-only simulated areas: three flat, dense Taipei street grids.
+// A single city-centre rectangle (lat 25.03-25.10, lng 121.50-121.58) still
+// covered the Yuanshan / Jiantan Mountain / Martyrs' Shrine green, the
+// Keelung River riverside parks and the east/north hills: 80 of 500 seeded
+// orders had a store or recipient in the rough Yuanshan box
+// (lat 25.075-25.095, lng 121.515-121.55), where OSRM has no delivery road
+// to snap to, so the drawn route never reached the marker (user-reported).
+// The three rectangles below have similar areas and avoid those green /
+// mountain / river / airport areas; recipients are clamped into their own
+// store's rectangle, so a recipient cannot drift into a mountain either.
+// No network calls at seed time; selection uses the same seeded RNG, so a
+// fresh seed is deterministic.
+const AREAS = [
+  { name: 'Zhongshan/Datong', lat: [25.045, 25.068], lng: [121.512, 121.535] },
+  { name: 'Songshan/Zhongxiao', lat: [25.040, 25.058], lng: [121.540, 121.570] },
+  { name: "Da'an/Xinyi", lat: [25.035, 25.050], lng: [121.530, 121.565] },
+];
+// Pick a point with exactly two RNG draws (same draw count as the old
+// lat/lng pair): the first draw chooses the rectangle by its integer part
+// and the latitude by its fractional part, so the seeded status sequence
+// (395 delivered / 55 assigned / 50 pending) is unchanged.
+const pickPoint = () => {
+  const u = rnd(), v = rnd();
+  const idx = Math.min(AREAS.length - 1, Math.floor(u * AREAS.length));
+  const area = AREAS[idx];
+  const round6 = (x) => Math.round(x * 1e6) / 1e6;
+  return {
+    area,
+    lat: round6(area.lat[0] + (u * AREAS.length - idx) * (area.lat[1] - area.lat[0])),
+    lng: round6(area.lng[0] + v * (area.lng[1] - area.lng[0])),
+  };
+};
 const now = new Date().toISOString();
 
 const run = db.transaction(() => {
@@ -26,13 +51,14 @@ const run = db.transaction(() => {
     VALUES(?,?,?,?,?,?,?,?,?)`);
   for (let n = 1; n <= 500; n++) {
     // always draw RNG so data is identical regardless of what already exists
-    const sLat = between(...LAT), sLng = between(...LNG), p = rnd();
-    // Recipient is near its own store (within ~2 km), as in real delivery.
-    // (Previously store and recipient were independent random points across
-    // the whole area, giving unrealistic ~15 km direct legs.)
+    const { area, lat: sLat, lng: sLng } = pickPoint();
+    const p = rnd();
+    // Recipient is near its own store (within ~1.5 km), as in real delivery,
+    // and is clamped into the store's own urban rectangle so it cannot
+    // drift into a mountain/park/river area.
     const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-    const rLat = clamp(sLat + (rnd() - 0.5) * 0.03, ...LAT);
-    const rLng = clamp(sLng + (rnd() - 0.5) * 0.03, ...LNG);
+    const rLat = clamp(sLat + (rnd() - 0.5) * 0.024, ...area.lat);
+    const rLng = clamp(sLng + (rnd() - 0.5) * 0.024, ...area.lng);
     const status = p < 0.8 ? 'delivered' : p < 0.9 ? 'pending' : 'assigned';
     const no = `SIM-${String(n).padStart(5, '0')}`;
     if (db.prepare('SELECT 1 FROM simulated_orders WHERE order_no=?').get(no)) continue;
@@ -42,7 +68,7 @@ const run = db.transaction(() => {
   const insD = db.prepare('INSERT INTO delivery_drivers(name,phone,vehicle,current_lat,current_lng,status,created_at) VALUES(?,?,?,?,?,?,?)');
   'ABCDE'.split('').forEach((c, i) => {
     const name = `模擬外送員 ${c}`;
-    const lat = between(...LAT), lng = between(...LNG);
+    const { lat, lng } = pickPoint();
     if (db.prepare('SELECT 1 FROM delivery_drivers WHERE name=?').get(name)) return;
     insD.run(name, `0900-000-00${i}`, '燃油機車', lat, lng, i % 2 === 0 ? 'available' : 'busy', now);
     drivers++;

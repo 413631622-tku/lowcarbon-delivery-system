@@ -96,14 +96,19 @@ class CarbonCalculator {
   /** factor optional: {emission_per_km, km_per_l}; default = ACTIVE CarbonFactor rows */
   async estimateRouteEmission(route, factor) {
     const existing = Estimate.getByRoute(db, route.id);
-    if (existing) return existing;
+    if (existing && !existing.deleted_at) return existing;
     const f = factor || activeFactors();
     const emission = route.total_distance_km * f.emission_per_km;
     const fuel = route.total_distance_km / f.km_per_l;
     const baseline = (await baselineKmAsync(route)) * f.emission_per_km;
     const reduction = baseline - emission;
-    return Estimate.create(db, { route_id: route.id, fuel_used_l: r6(fuel), baseline_emission_kg: r6(baseline),
-      estimated_emission_kg: r6(emission), reduction_kg: r6(reduction), reduction_rate: baseline > 0 ? r6(reduction / baseline) : 0 });
+    const values = { route_id: route.id, fuel_used_l: r6(fuel), baseline_emission_kg: r6(baseline),
+      estimated_emission_kg: r6(emission), reduction_kg: r6(reduction), reduction_rate: baseline > 0 ? r6(reduction / baseline) : 0 };
+    // A soft-deleted estimate must not block re-estimation: getByRoute has
+    // no deleted_at filter (by design, for audit lookups) and route_id is
+    // UNIQUE, so resurrect that row with the recalculated values instead of
+    // returning the deleted row (which the list endpoint hides) or INSERTing.
+    return existing ? Estimate.resurrect(db, existing.id, values) : Estimate.create(db, values);
   }
 
   async estimateByRouteId(routeId) {

@@ -128,13 +128,20 @@ $('o_prev').onclick = () => { OPAGE--; renderOrders(); };
 $('o_next').onclick = () => { OPAGE++; renderOrders(); };
 const rr = (a, b) => (a + Math.random() * (b - a)).toFixed(6);
 const clamp6 = (v, lo, hi) => Math.min(hi, Math.max(lo, v)).toFixed(6);
-// Land-only box (Taipei city centre, same as seed.js): store random in the box,
-// recipient within ~1.5 km of its own store — never an independent point in the sea.
+// Urban-grid-only areas (same three rectangles as seed.js): store random in
+// one flat city grid, recipient within ~1.5 km and clamped into the same
+// rectangle — never a mountain/park/river point OSRM cannot reach.
+const URBAN_AREAS = [
+  { lat: [25.045, 25.068], lng: [121.512, 121.535] }, // Zhongshan/Datong
+  { lat: [25.040, 25.058], lng: [121.540, 121.570] }, // Songshan/Zhongxiao
+  { lat: [25.035, 25.050], lng: [121.530, 121.565] }, // Da'an/Xinyi
+];
 $('o_rand').onclick = () => {
-  const slat = parseFloat(rr(25.03, 25.10)), slng = parseFloat(rr(121.50, 121.58));
+  const area = URBAN_AREAS[Math.floor(Math.random() * URBAN_AREAS.length)];
+  const slat = parseFloat(rr(...area.lat)), slng = parseFloat(rr(...area.lng));
   $('o_slat').value = slat.toFixed(6); $('o_slng').value = slng.toFixed(6);
-  $('o_rlat').value = clamp6(slat + (Math.random() - 0.5) * 0.03, 25.03, 25.10);
-  $('o_rlng').value = clamp6(slng + (Math.random() - 0.5) * 0.03, 121.50, 121.58);
+  $('o_rlat').value = clamp6(slat + (Math.random() - 0.5) * 0.024, ...area.lat);
+  $('o_rlng').value = clamp6(slng + (Math.random() - 0.5) * 0.024, ...area.lng);
 };
 $('o_reset').onclick = () => { $('of').reset(); $('o_id').value = ''; $('o_save').textContent = '新增'; };
 $('of').onsubmit = safe(async (e) => {
