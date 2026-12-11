@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登入 - 智慧低碳外送路徑規劃與碳排放動態估算系統</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<div id="msg"></div>
+<div class="login">
+  <h2>智慧低碳外送路徑規劃<br>與碳排放動態估算系統</h2>
+  <form id="f">
+    <input id="u" placeholder="帳號" autocomplete="username" required>
+    <input id="p" type="password" placeholder="密碼" autocomplete="current-password" required>
+    <button type="submit">登入</button>
+  </form>
+  <p>示範帳號快速填入：
+    <button type="button" id="fa">admin</button> <button type="button" id="fd">demo</button></p>
+</div>
+<footer>本系統所有訂單皆為模擬資料，非真實外送訂單。</footer>
+<script>
+const msg=document.getElementById('msg');
+function show(t,ok){msg.className=ok?'ok':'err';msg.textContent=t;}
+fa.onclick=()=>{u.value='admin';p.value='admin123'};
+fd.onclick=()=>{u.value='demo';p.value='demo123'};
+f.onsubmit=async e=>{e.preventDefault();
+  try{
+    const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u.value,password:p.value})});
+    const j=await r.json();
+    if(!r.ok||!j.ok)return show('登入失敗：'+(j.error||r.status),false);
+    show('登入成功，導向中…',true);location.href='/';
+  }catch(err){show('網路錯誤：'+err.message,false);}
+};
+</script></body></html>

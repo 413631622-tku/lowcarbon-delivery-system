@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智慧低碳外送路徑規劃與碳排放動態估算系統</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><h1>智慧低碳外送路徑規劃與碳排放動態估算系統</h1>
+  <div><span id="who"></span><button id="logout">登出</button></div></header>
+<div id="msg"></div>
+<nav id="tabs">
+  <button data-t="dash" class="active">儀表板</button><button data-t="orders">訂單管理</button>
+  <button data-t="drivers">外送員</button><button data-t="plan">路徑規劃</button>
+  <button data-t="carbon">碳排估算</button><button data-t="esg">ESG 報告</button><button data-t="factors">碳排係數</button>
+</nav>
+<main>
+<section id="dash" class="active"><h2>儀表板</h2><div class="cards" id="cards"></div>
+  <h3>最近碳排估算</h3><div id="recent"></div></section>
+
+<section id="orders"><h2>訂單管理（模擬訂單）</h2>
+  <form class="inline" id="of"><input type="hidden" id="o_id">
+    <input id="o_sn" placeholder="店家名稱" required><input id="o_slat" placeholder="店家緯度" size="9" required><input id="o_slng" placeholder="店家經度" size="9" required>
+    <input id="o_rn" placeholder="收件人" required><input id="o_rlat" placeholder="收件緯度" size="9" required><input id="o_rlng" placeholder="收件經度" size="9" required>
+    <select id="o_st"><option>pending</option><option>assigned</option><option>delivered</option><option>cancelled</option></select>
+    <button type="button" id="o_rand">填入隨機座標</button><button type="submit" id="o_save">新增</button><button type="button" id="o_reset">清除</button></form>
+  <div class="scroll" style="max-height:520px"><table id="ot"></table></div></section>
+
+<section id="drivers"><h2>外送員</h2>
+  <form class="inline" id="df"><input id="d_name" placeholder="姓名" required><input id="d_phone" placeholder="電話">
+    <input id="d_veh" placeholder="車輛" value="燃油機車"><input id="d_lat" placeholder="緯度" size="9"><input id="d_lng" placeholder="經度" size="9">
+    <select id="d_st"><option>available</option><option>busy</option><option>offline</option></select><button>新增外送員</button></form>
+  <table id="dt"></table></section>
+
+<section id="plan"><h2>路徑規劃</h2>
+  <p>勾選至少 5 筆「pending」訂單，選擇外送員後按規劃。</p>
+  <form class="inline" id="pf"><select id="p_driver"></select>
+    <label><input type="checkbox" id="p_force">強制備援</label><button>規劃路徑</button></form>
+  <div id="plan_info"></div>
+  <div id="map"></div>
+  <div class="scroll"><table id="pt"></table></div></section>
+
+<section id="carbon"><h2>碳排估算</h2><h3>路線</h3><table id="rt"></table><h3>估算結果</h3><table id="et"></table></section>
+
+<section id="esg"><h2>ESG 報告</h2>
+  <p>累計模擬訂單：<span id="esg_n">0</span> / 500 <progress id="esg_p" max="500" value="0"></progress></p>
+  <button id="esg_gen">產生 ESG 報告（管理員）</button>
+  <h3>報告列表</h3><table id="gt"></table><pre id="gd"></pre></section>
+
+<section id="factors"><h2>碳排係數</h2><table id="ft"></table></section>
+</main>
+<footer>本系統所有訂單皆為模擬資料，非真實外送訂單。</footer>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/app.js"></script>
+</body></html>
