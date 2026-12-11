@@ -25,8 +25,13 @@ router.post('/plan', async (req, res, next) => {
     res.json({ ok: true, ...result });
   } catch (e) { next(e); }
 });
-router.get('/', (req, res) => res.json({ ok: true, routes: Route.list(db) }));
-router.get('/:id', async (req, res, next) => {
+router.get('/', (req, res) => {
+  // List payloads strip the stored geometry (hundreds of points per route);
+  // the detail endpoint below returns it.
+  const routes = Route.list(db).map(({ geometry, ...rest }) => rest);
+  res.json({ ok: true, routes });
+});
+router.get('/:id', (req, res, next) => {
   try {
     const r = Route.get(db, req.params.id);
     if (!r) return bad(res, '找不到路線', 404);
@@ -36,8 +41,14 @@ router.get('/:id', async (req, res, next) => {
         store: { name: o.store_name, lat: o.store_lat, lng: o.store_lng },
         recipient: { name: o.recipient_name, lat: o.recipient_lat, lng: o.recipient_lng } };
     }).filter(Boolean);
-    const geo = await optimizer.routeGeometry(stops);
-    res.json({ ok: true, route: r, stops, geometry: geo.geometry, road_following: geo.road_following });
+    // P1-4: return the geometry stored at plan time — never re-call OSRM here,
+    // so the map a teacher opens later shows exactly what was planned.
+    // Legacy rows (created before the geometry column) have no stored geometry:
+    // fall back to the straight polyline through the stops, flagged as such.
+    const geometry = r.geometry && r.geometry.length > 2 ? r.geometry
+      : stops.flatMap((s) => [[s.store.lat, s.store.lng], [s.recipient.lat, s.recipient.lng]]);
+    res.json({ ok: true, route: r, stops, geometry,
+      road_following: r.geometry && r.geometry.length > 2 ? r.road_following : false });
   } catch (e) { next(e); }
 });
 router.post('/:id/confirm', (req, res) => res.json({ ok: true, route: optimizer.confirmRoute(req.params.id) }));

@@ -51,14 +51,18 @@ class RouteOptimizer {
 
   /**
    * Road-following geometry + distance for an ordered stop list.
+   * `startPoint` (the driver's current location, P1-7) is prepended to the
+   * waypoints when present, so the road route starts at the driver.
    * Falls back to the straight polyline through the stop points.
    * @returns {Promise<{geometry:Array<[number,number]>, road_following:boolean,
    *   distance_km:number|null, duration_min:number|null, legs:Array|null}>}
    */
-  async routeGeometry(stops) {
+  async routeGeometry(stops, startPoint = null) {
     const pts = [];
+    if (startPoint) pts.push([startPoint.lat, startPoint.lng]);
     for (const s of stops) pts.push([s.store.lat, s.store.lng], [s.recipient.lat, s.recipient.lng]);
     const waypoints = [];
+    if (startPoint) waypoints.push(startPoint);
     for (const s of stops) waypoints.push({ lat: s.store.lat, lng: s.store.lng }, { lat: s.recipient.lat, lng: s.recipient.lng });
     try {
       const r = await fetchRoadRoute(waypoints);
@@ -72,11 +76,24 @@ class RouteOptimizer {
     }
   }
 
+  /** Driver's current location, or null when no driver / no location stored. */
+  driverStart(driverId) {
+    if (driverId == null) return null;
+    const Driver = require('../models/DeliveryDriver');
+    const d = Driver.get(db, driverId);
+    if (d && d.current_lat != null && d.current_lng != null) return { lat: d.current_lat, lng: d.current_lng };
+    return null;
+  }
+
   async calculateOptimalRoutes(orders, driverId) {
     if (!orders.length) throw Object.assign(new Error('沒有訂單可規劃'), { status: 400 });
     const remaining = orders.slice();
     const first = remaining[0];
-    let cur = { lat: first.store_lat, lng: first.store_lng };
+    // P1-7: the route starts at the driver's current location when one is
+    // stored; otherwise at the first store (previous behaviour). The first
+    // stop's leg therefore includes driver -> first store.
+    const startPoint = this.driverStart(driverId);
+    let cur = startPoint || { lat: first.store_lat, lng: first.store_lng };
     const order = [], stops = [];
     let total = 0;
     while (remaining.length) {
@@ -105,31 +122,52 @@ class RouteOptimizer {
     // Road distance/geometry for the ordered stops (one OSRM call). On any
     // failure keep the haversine total and the straight polyline, flagged so
     // the UI can say 直線示意 instead of pretending it follows roads.
-    const road = await this.routeGeometry(stops);
+    // Waypoint indices shift by 1 when a driver start point is prepended.
+    const off = startPoint ? 1 : 0;
+    const road = await this.routeGeometry(stops, startPoint);
     let distanceKm = total, durationMin = Math.round((total / AVG_SPEED_KMH) * 60 * 10) / 10, roadFollowing = false;
+    let driverLegKm = 0;
+    if (startPoint) driverLegKm = r3(this.getDistance(startPoint, { lat: first.store_lat, lng: first.store_lng }));
     if (road.road_following) {
       distanceKm = road.distance_km;
       durationMin = road.duration_min;
       roadFollowing = true;
-      // Per-stop leg distance from OSRM legs: stop j covers legs 2j-1 (prev
-      // recipient -> store, j>0) and 2j (store -> recipient).
+      if (startPoint && road.legs && road.legs[0]) driverLegKm = road.legs[0].distance_km;
+      // Per-stop leg distance from OSRM legs: stop j covers legs
+      // 2j-1+off (prev recipient -> store, or driver -> store for stop 0
+      // when a driver start is prepended) and 2j+off (store -> recipient).
       stops.forEach((s, j) => {
         const legs = road.legs || [];
-        const d = (legs[2 * j - 1]?.distance_km || 0) + (legs[2 * j]?.distance_km || 0);
+        const d = (legs[2 * j - 1 + off]?.distance_km || 0) + (legs[2 * j + off]?.distance_km || 0);
         if (d > 0) s.leg_distance_km = r3(d);
       });
     }
-    const route = Route.create(db, { driver_id: driverId ?? null, stop_order: order, total_distance_km: distanceKm });
+    // P1-4: geometry + road flag + driver leg are stored with the route at
+    // plan time; GET /api/routes/:id must never re-call OSRM.
+    const route = Route.create(db, { driver_id: driverId ?? null, stop_order: order, total_distance_km: distanceKm,
+      geometry: road.geometry, road_following: roadFollowing, driver_leg_km: driverLegKm });
     return { route_id: route.id, route_no: route.route_no, driver_id: route.driver_id, status: route.status,
       stop_order: order, total_distance_km: distanceKm, duration_min: durationMin, stops,
-      geometry: road.geometry, road_following: roadFollowing,
+      geometry: road.geometry, road_following: roadFollowing, driver_leg_km: driverLegKm,
       algorithm: ALGORITHM + (roadFollowing ? ' + OSRM 道路距離' : ' + 直線距離（道路服務暫時無法使用）') };
+  }
+
+  /** P0-3: refuse to plan the exact same order set twice. */
+  assertNoDuplicate(orderIds) {
+    const dup = Route.findDuplicate(db, orderIds);
+    if (dup) {
+      throw Object.assign(new Error(
+        `已有相同訂單組合的路線 ${dup.route_no}（狀態：${dup.status === 'draft' ? '草稿' : dup.status === 'confirmed' ? '已確認' : dup.status}），請先確認或取消該路線再規劃`),
+        { status: 409, route_no: dup.route_no });
+    }
   }
 
   async applyFallbackClustering(orders, driverId, reason) {
     const routes = [];
     for (let i = 0; i < orders.length; i += GROUP_SIZE) {
-      routes.push(await this.calculateOptimalRoutes(orders.slice(i, i + GROUP_SIZE), driverId));
+      const chunk = orders.slice(i, i + GROUP_SIZE);
+      this.assertNoDuplicate(chunk.map((o) => o.id));
+      routes.push(await this.calculateOptimalRoutes(chunk, driverId));
     }
     return { fallback: true, reason, algorithm: ALGORITHM + ' + 分群備援 (每組最多 3 筆)', routes,
       total_distance_km: r3(routes.reduce((s, r) => s + r.total_distance_km, 0)) };
@@ -138,6 +176,7 @@ class RouteOptimizer {
   /** Entry point used by POST /api/routes/plan */
   async planRoutes(orders, driverId, forceFallback = false) {
     this.validateOrderBatch(orders);
+    this.assertNoDuplicate(orders.map((o) => o.id));
     if (forceFallback) return this.applyFallbackClustering(orders, driverId, '使用者強制啟用備援 (force_fallback)');
     if (orders.length > FALLBACK_MAX_ORDERS) {
       return this.applyFallbackClustering(orders, driverId, `訂單數 ${orders.length} 超過 ${FALLBACK_MAX_ORDERS} 筆複雜度上限`);

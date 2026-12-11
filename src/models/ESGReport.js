@@ -9,8 +9,8 @@ function nextNo(db) {
   return no;
 }
 function create(db, r) {
-  const x = db.prepare(`INSERT INTO esg_reports(report_no,total_orders,total_distance_km,total_emission_kg,total_reduction_kg,saved_distance_km,period_start,period_end,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?)`).run(nextNo(db), r.total_orders, r.total_distance_km, r.total_emission_kg, r.total_reduction_kg, r.saved_distance_km, r.period_start ?? null, r.period_end ?? null, new Date().toISOString());
+  const x = db.prepare(`INSERT INTO esg_reports(report_no,total_orders,total_distance_km,total_emission_kg,total_reduction_kg,saved_distance_km,period_start,period_end,created_at,baseline_emission_kg)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(nextNo(db), r.total_orders, r.total_distance_km, r.total_emission_kg, r.total_reduction_kg, r.saved_distance_km, r.period_start ?? null, r.period_end ?? null, new Date().toISOString(), r.baseline_emission_kg ?? 0);
   return get(db, x.lastInsertRowid);
 }
 function softDelete(db, id) { db.prepare('UPDATE esg_reports SET deleted_at=? WHERE id=?').run(new Date().toISOString(), id); return get(db, id); }

@@ -30,12 +30,28 @@ function legKm(a, b) {
 // the bundled route can never beat (it also pays inter-order travel), so every
 // estimate showed a NEGATIVE reduction. Round-trip baseline is the standard
 // "one rider per order, returning to base" comparison.
+/**
+ * Baseline origin (P1-7): the same start point the actual route uses — the
+ * assigned driver's current location when one is stored, otherwise the first
+ * store. Keeping route and baseline on the same origin is what makes the
+ * reduction comparison honest; the old code always used the first store even
+ * though the route could start elsewhere.
+ */
+function baselineOrigin(route) {
+  if (route.driver_id != null) {
+    const Driver = require('../models/DeliveryDriver');
+    const d = Driver.get(db, route.driver_id);
+    if (d && d.current_lat != null && d.current_lng != null) return { lat: d.current_lat, lng: d.current_lng };
+  }
+  const first = Order.get(db, route.stop_order?.[0]);
+  return first ? { lat: first.store_lat, lng: first.store_lng } : null;
+}
+
 function baselineKm(route) {
   const ids = route.stop_order;
   if (!ids || !ids.length) return 0;
-  const first = Order.get(db, ids[0]);
-  if (!first) return 0;
-  const origin = { lat: first.store_lat, lng: first.store_lng };
+  const origin = baselineOrigin(route);
+  if (!origin) return 0;
   return ids.reduce((s, id) => {
     const o = Order.get(db, id);
     if (!o) return s;
@@ -54,9 +70,8 @@ function baselineKm(route) {
 async function baselineKmAsync(route) {
   const ids = route.stop_order;
   if (!ids || !ids.length) return 0;
-  const first = Order.get(db, ids[0]);
-  if (!first) return 0;
-  const origin = { lat: first.store_lat, lng: first.store_lng };
+  const origin = baselineOrigin(route);
+  if (!origin) return 0;
   const parts = await Promise.all(ids.map(async (id) => {
     const o = Order.get(db, id);
     if (!o) return 0;
@@ -102,41 +117,51 @@ class CarbonCalculator {
   dashboard() {
     const one = (sql) => db.prepare(sql).get();
     const t = one(`SELECT COUNT(*) c FROM simulated_orders WHERE status!='cancelled'`).c;
-    const rt = one(`SELECT COUNT(*) c FROM delivery_routes WHERE status!='cancelled'`).c;
-    // Total distance covers ALL non-cancelled routes; emission/reduction only
-    // cover routes that already have an estimate (see README/AUDIT.md A5).
-    const d = one(`SELECT COALESCE(SUM(total_distance_km),0) d FROM delivery_routes WHERE status!='cancelled'`).d;
-    const s = one(`SELECT COALESCE(SUM(e.estimated_emission_kg),0) em, COALESCE(SUM(e.reduction_kg),0) rd
-      FROM carbon_estimates e JOIN delivery_routes r ON r.id=e.route_id WHERE e.deleted_at IS NULL`);
-    return { total_orders: t, total_routes: rt, total_distance_km: r6(d), total_emission_kg: r6(s.em), total_reduction_kg: r6(s.rd) };
+    // P0-1: distance, emission, reduction AND route count are all computed
+    // over the SAME set — non-cancelled routes that already have an estimate.
+    // The old code summed distance over ALL non-cancelled routes but emission
+    // only over estimated ones (live: 273.591 km vs 7.897 kg, while
+    // 273.591 x 0.078 = 21.34 kg), so the numbers visibly did not add up.
+    // With this set, total_emission = total_distance x 0.078 (within rounding).
+    const s = one(`SELECT COUNT(DISTINCT r.id) rt, COALESCE(SUM(r.total_distance_km),0) d,
+        COALESCE(SUM(e.estimated_emission_kg),0) em, COALESCE(SUM(e.reduction_kg),0) rd
+      FROM carbon_estimates e JOIN delivery_routes r ON r.id=e.route_id
+      WHERE e.deleted_at IS NULL AND r.status!='cancelled'`);
+    return { total_orders: t, total_routes: s.rt, total_distance_km: r6(s.d), total_emission_kg: r6(s.em), total_reduction_kg: r6(s.rd) };
   }
 
   async generateESGReport() {
     const total = db.prepare(`SELECT COUNT(*) c FROM simulated_orders WHERE status!='cancelled'`).get().c;
     if (total < ESG_THRESHOLD) return { ok: false, status: 400, error: '累計模擬訂單未達 500 筆', total_orders: total };
-    const rows = db.prepare(`SELECT e.*, r.total_distance_km, r.stop_order FROM carbon_estimates e
+    const rows = db.prepare(`SELECT e.*, r.total_distance_km, r.stop_order, r.driver_id FROM carbon_estimates e
       JOIN delivery_routes r ON r.id=e.route_id WHERE e.deleted_at IS NULL`).all();
-    let dist = 0, em = 0, red = 0, baseKm = 0;
+    let dist = 0, em = 0, red = 0, baseKg = 0, baseKm = 0;
     for (const x of rows) {
-      dist += x.total_distance_km; em += x.estimated_emission_kg; red += x.reduction_kg;
+      dist += x.total_distance_km; em += x.estimated_emission_kg; red += x.reduction_kg; baseKg += x.baseline_emission_kg;
     }
     // Road-based baseline, one OSRM round-trip per order, in parallel.
-    const baseParts = await Promise.all(rows.map((x) => baselineKmAsync({ stop_order: JSON.parse(x.stop_order) })));
+    const baseParts = await Promise.all(rows.map((x) => baselineKmAsync({ stop_order: JSON.parse(x.stop_order), driver_id: x.driver_id })));
     baseKm = baseParts.reduce((s, v) => s + v, 0);
     const agg = { total_orders: total, total_distance_km: r6(dist), total_emission_kg: r6(em),
-      total_reduction_kg: r6(red), saved_distance_km: r6(baseKm - dist) };
+      total_reduction_kg: r6(red), saved_distance_km: r6(baseKm - dist), baseline_emission_kg: r6(baseKg) };
     // Duplicate guard: if the latest report already has exactly these
     // aggregates, nothing new has been estimated since it — refuse to mint
     // another identical report (live had 510 identical copies).
     const latest = db.prepare(`SELECT * FROM esg_reports WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 1`).get();
     if (latest && latest.total_orders === agg.total_orders && latest.total_distance_km === agg.total_distance_km
       && latest.total_emission_kg === agg.total_emission_kg && latest.total_reduction_kg === agg.total_reduction_kg
-      && latest.saved_distance_km === agg.saved_distance_km) {
+      && latest.saved_distance_km === agg.saved_distance_km
+      && (latest.baseline_emission_kg ?? 0) === agg.baseline_emission_kg) {
       return { ok: false, status: 409, error: `自上一份報告（${latest.report_no}）後沒有新的估算資料，內容完全相同，未重複產生`, report_no: latest.report_no };
     }
+    // P1-5: totals are the sum of ALL estimated routes ever, not just the
+    // period — the UI/.txt say so plainly. The period is therefore the span
+    // from the earliest to the latest estimate (not "now": generation time is
+    // not part of the data). Reduction rate = reduction / baseline, from the
+    // report's own numbers (P1-6).
     const report = Report.create(db, { ...agg,
       period_start: rows.length ? rows.reduce((m, x) => (x.created_at < m ? x.created_at : m), rows[0].created_at) : null,
-      period_end: new Date().toISOString() });
+      period_end: rows.length ? rows.reduce((m, x) => (x.created_at > m ? x.created_at : m), rows[0].created_at) : null });
     return { ok: true, report };
   }
 }

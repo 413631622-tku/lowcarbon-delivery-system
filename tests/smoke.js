@@ -45,27 +45,49 @@ async function waitUp(srv) {
     r = await call('GET', '/api/auth/me');
     check('GET /api/auth/me returns user', r.status === 200 && r.json.user?.username === 'admin');
 
-    // orders
+    // orders (12: batch A for the main route, batch B for fallback — the
+    // duplicate guard (P0-3) forbids planning the same set twice)
     const ids = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 12; i++) {
       r = await call('POST', '/api/orders', { store_name: `店${i}`, store_lat: 25.1 + i * 0.01, store_lng: 121.45 + i * 0.005,
         recipient_name: `客${i}`, recipient_lat: 25.12 + i * 0.013, recipient_lng: 121.47 + i * 0.004 });
       ids.push(r.json.order?.id);
     }
-    check('create 6 orders', ids.every(Boolean));
+    check('create 12 orders', ids.every(Boolean));
     r = await call('POST', '/api/orders', { store_name: 'x', store_lat: 200, store_lng: 0, recipient_name: 'y', recipient_lat: 0, recipient_lng: 0 });
     check('invalid latitude rejected (400)', r.status === 400);
 
     r = await call('POST', '/api/routes/plan', { order_ids: ids.slice(0, 4) });
     check('<5 orders rejected with 至少 5 筆訂單', r.status === 400 && /至少 5 筆訂單/.test(r.json.error || ''), JSON.stringify(r.json));
-    r = await call('POST', '/api/routes/plan', { order_ids: ids });
+    r = await call('POST', '/api/routes/plan', { order_ids: ids.slice(0, 6) });
     const route = r.json.routes?.[0];
     check('>=5 orders plan a route', r.status === 200 && route && route.stop_order.length === 6 && r.json.fallback === false && /nearest/.test(r.json.algorithm), JSON.stringify(r.json).slice(0, 200));
-    r = await call('POST', '/api/routes/plan', { order_ids: ids, force_fallback: true });
+    check('plan response carries stored geometry + road flag', Array.isArray(route.geometry) && route.geometry.length > 2 && typeof route.road_following === 'boolean', `geom=${route.geometry?.length}`);
+    r = await call('GET', '/api/routes/' + route.route_id);
+    check('GET route returns the stored geometry (no re-plan)', r.status === 200 && JSON.stringify(r.json.geometry) === JSON.stringify(route.geometry) && r.json.road_following === route.road_following, JSON.stringify(r.json).slice(0, 200));
+    r = await call('POST', '/api/routes/plan', { order_ids: ids.slice(0, 6) });
+    check('planning the same order set twice is refused (409)', r.status === 409 && /已有相同訂單組合/.test(r.json.error || ''), JSON.stringify(r.json));
+    r = await call('POST', '/api/routes/plan', { order_ids: ids.slice(6, 12), force_fallback: true });
     check('force_fallback splits into groups of <=3', r.json.fallback === true && r.json.routes.length === 2 && r.json.routes.every((x) => x.stop_order.length <= 3));
     const draftRoute = r.json.routes[0];
     r = await call('POST', '/api/carbon/estimate', { route_id: draftRoute.route_id });
     check('draft route cannot be estimated (400)', r.status === 400, JSON.stringify(r.json));
+
+    // P1-7: driver location — driver far from the first store, so the
+    // driver->store leg must be inside the route distance.
+    const ids2 = [];
+    for (let i = 0; i < 5; i++) {
+      r = await call('POST', '/api/orders', { store_name: `店B${i}`, store_lat: 25.1 + i * 0.01, store_lng: 121.45 + i * 0.005,
+        recipient_name: `客B${i}`, recipient_lat: 25.12 + i * 0.013, recipient_lng: 121.47 + i * 0.004 });
+      ids2.push(r.json.order?.id);
+    }
+    r = await call('POST', '/api/drivers', { name: '測外送員', phone: '0900-000-099', vehicle: '燃油機車', current_lat: 25.03, current_lng: 121.5, status: 'available' });
+    const driverId = r.json.driver?.id;
+    check('create driver with a location', !!driverId, JSON.stringify(r.json));
+    r = await call('POST', '/api/routes/plan', { order_ids: ids2, driver_id: driverId });
+    const drvRoute = r.json.routes?.[0];
+    check('driver leg is included in the route distance', r.status === 200 && drvRoute && drvRoute.driver_leg_km > 5 && drvRoute.total_distance_km > drvRoute.driver_leg_km,
+      JSON.stringify(r.json).slice(0, 300));
 
     r = await call('POST', '/api/routes/' + route.route_id + '/confirm');
     check('confirm draft route', r.status === 200 && r.json.route.status === 'confirmed');
@@ -84,8 +106,26 @@ async function waitUp(srv) {
     check('carbon estimate works', r.status === 200 && est && Math.abs(est.estimated_emission_kg - route.total_distance_km * 0.078) < 1e-4 && Math.abs(est.fuel_used_l - route.total_distance_km / 52) < 1e-4, JSON.stringify(r.json));
     r = await call('POST', '/api/carbon/estimate', { route_id: route.route_id });
     check('estimate is not duplicated', r.json.estimate?.id === est.id);
+    // P0-1: dashboard numbers must add up over the SAME set (estimated,
+    // non-cancelled routes): emission = distance x 0.078, and route count is
+    // the count of that set (here exactly 1 estimated route so far).
     r = await call('GET', '/api/carbon/dashboard');
-    check('dashboard totals', r.status === 200 && r.json.total_routes >= 1 && r.json.total_emission_kg > 0);
+    check('dashboard totals add up (emission = distance x 0.078, same set)',
+      r.status === 200 && r.json.total_routes === 1 && r.json.total_emission_kg > 0
+      && Math.abs(r.json.total_emission_kg - r.json.total_distance_km * 0.078) < 0.01,
+      JSON.stringify(r.json));
+
+    // P0-2: pending replenishment — admin only, never touches estimates.
+    r = await call('POST', '/api/orders', { store_name: '待補店', store_lat: 25.06, store_lng: 121.54, recipient_name: '待補客', recipient_lat: 25.07, recipient_lng: 121.55 });
+    const spareId = r.json.order?.id;
+    r = await call('PUT', '/api/orders/' + spareId, { status: 'delivered' });
+    check('mark a spare order delivered', r.json.order?.status === 'delivered', JSON.stringify(r.json));
+    r = await call('POST', '/api/orders/reset-pending', { target: 50 }, demoCookie);
+    check('reset-pending forbidden for general user (403)', r.status === 403);
+    r = await call('POST', '/api/orders/reset-pending', { target: 50 });
+    check('reset-pending returns delivered order to pending', r.status === 200 && r.json.reset_delivered >= 1 && r.json.pending_total > 0, JSON.stringify(r.json));
+    r = await call('GET', '/api/orders/' + spareId);
+    check('spare order is pending again, totals unchanged', r.json.order?.status === 'pending', JSON.stringify(r.json));
 
     r = await call('DELETE', '/api/orders/' + ids[0]);
     check('order with carbon estimate cannot be deleted (400)', r.status === 400);

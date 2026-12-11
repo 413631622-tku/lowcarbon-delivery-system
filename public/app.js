@@ -68,7 +68,7 @@ $('demo_btn').onclick = safe(async () => {
   const btn = $('demo_btn'); btn.disabled = true; demoStep(1, 'doing');
   try {
     const orders = (await api('GET', '/api/orders')).orders.filter((o) => o.status === 'pending');
-    if (orders.length < 5) throw new Error(`待處理訂單不足 5 筆（目前 ${orders.length} 筆）`);
+    if (orders.length < 5) throw new Error(`待處理訂單不足 5 筆（目前 ${orders.length} 筆）。管理員可在「訂單管理」按「重置待處理訂單」補充到 50 筆。`);
     const pick = [...orders].sort(() => Math.random() - 0.5).slice(0, 5);
     const drivers = (await api('GET', '/api/drivers')).drivers;
     const driver = drivers.find((d) => d.status === 'available') || drivers[0];
@@ -113,7 +113,14 @@ function renderOrders() {
 }
 const loadOrders = safe(async () => {
   ORDERS = (await api('GET', '/api/orders')).orders;
+  $('o_reset_pending').style.display = ME && ME.role === 'admin' ? '' : 'none';
   renderOrders();
+});
+$('o_reset_pending').onclick = safe(async () => {
+  if (!confirm('將待處理訂單補充到 50 筆（放回已放棄路線的訂單，不足時改回最早的已送達訂單；不會刪除估算或報告）？')) return;
+  const r = await api('POST', '/api/orders/reset-pending', { target: 50 }, '重置待處理訂單');
+  $('o_reset_result').textContent = `已補充：放回已指派 ${r.reset_assigned} 筆、改回已送達 ${r.reset_delivered} 筆，待處理共 ${r.pending_total} 筆。`;
+  loadOrders();
 });
 $('o_q').oninput = (e) => { OQ = e.target.value; OPAGE = 1; renderOrders(); };
 $('o_fst').onchange = (e) => { OFST = e.target.value; OPAGE = 1; renderOrders(); };
@@ -214,7 +221,7 @@ function renderPlanInfo(res) {
     const badge = r.road_following === false
       ? `<span class="road-badge straight">直線示意（道路服務暫時無法使用）</span>`
       : `<span class="road-badge">沿道路行駛（OSRM）</span>`;
-    let line = `<div>路線 ${esc(r.route_no)}（${r.total_distance_km} km，狀態 ${pill(r.status)}） ${badge}`;
+    let line = `<div>路線 ${esc(r.route_no)}（${r.total_distance_km} km，狀態 ${pill(r.status)}） ${badge}${r.driver_leg_km ? ` <span class="hint">含外送員前往第一家店 ${r.driver_leg_km} km</span>` : ''}`;
     if (r.status === 'draft') line += ` <button data-confirm="${r.route_id}" class="primary">確認路線</button> <button data-cancel="${r.route_id}">取消路線</button>`;
     else if (r.status === 'confirmed') line += ` <button data-goto-carbon="${r.route_id}" class="primary">下一步：去估算碳排</button> <button data-cancel="${r.route_id}">取消確認（退回草稿）</button>`;
     else line += ` <span class="hint">已取消</span>`;
@@ -233,20 +240,23 @@ function renderPlan(res) {
   renderPlanInfo(res);
   if (!layer) return;
   layer.clearLayers();
-  const colors = ['#d62728', '#1f77b4', '#2ca02c', '#9467bd', '#ff7f0e', '#8c564b'];
+  // P2-9: every route is drawn in the same red, exactly as the legend says
+  // (red numbers = recipients in stop order, black dots = stores, red line =
+  // the route). Per-route colours used to contradict the legend.
+  const ROUTE_COLOR = '#d62728';
   const all = [];
-  res.routes.forEach((r, ri) => {
+  res.routes.forEach((r) => {
     const pts = [];
     r.stops.forEach((s) => {
       pts.push([s.store.lat, s.store.lng], [s.recipient.lat, s.recipient.lng]);
-      L.marker([s.recipient.lat, s.recipient.lng], { icon: L.divIcon({ className: '', html: `<div style="background:${colors[ri % 6]};color:#fff;border-radius:50%;width:24px;height:24px;text-align:center;line-height:24px;font-weight:bold">${s.seq}</div>` }) })
+      L.marker([s.recipient.lat, s.recipient.lng], { icon: L.divIcon({ className: '', html: `<div style="background:${ROUTE_COLOR};color:#fff;border-radius:50%;width:24px;height:24px;text-align:center;line-height:24px;font-weight:bold">${s.seq}</div>` }) })
         .bindPopup(`#${s.seq} ${esc(s.order_no)} 收件：${esc(s.recipient.name)}`).addTo(layer);
       L.circleMarker([s.store.lat, s.store.lng], { radius: 5, color: '#333' }).bindPopup(`店家 ${esc(s.store.name)}`).addTo(layer);
     });
     // Road-following geometry when OSRM succeeded; otherwise the straight
     // polyline through the stops (flagged 直線示意 in the info panel).
     const line = (r.geometry && r.geometry.length > 2) ? r.geometry : pts;
-    L.polyline(line, { color: colors[ri % 6] }).addTo(layer);
+    L.polyline(line, { color: ROUTE_COLOR }).addTo(layer);
     all.push(...line);
   });
   if (all.length) { map.invalidateSize(); map.fitBounds(all, { padding: [30, 30] }); }
@@ -269,7 +279,12 @@ $('plan_info').onclick = safe(async (e) => {
 
 // ---- carbon
 const loadCarbon = safe(async () => {
-  const routes = (await api('GET', '/api/routes')).routes;
+  const allRoutes = (await api('GET', '/api/routes')).routes;
+  const showCancelled = $('rt_show_cancelled').checked;
+  const routes = (showCancelled ? allRoutes : allRoutes.filter((r) => r.status !== 'cancelled')).slice(0, 20);
+  $('rt_note').textContent = showCancelled
+    ? `共 ${allRoutes.length} 條路線，顯示全部（最新 20 條在前）。`
+    : `共 ${allRoutes.length} 條路線，已取消的 ${allRoutes.filter((r) => r.status === 'cancelled').length} 條預設隱藏，僅顯示最新 20 條。`;
   DRIVERS = (await api('GET', '/api/drivers')).drivers;
   const dname = Object.fromEntries(DRIVERS.map((d) => [d.id, d.name]));
   const es = (await api('GET', '/api/carbon/estimates')).estimates;
@@ -287,6 +302,7 @@ const loadCarbon = safe(async () => {
     es.map((x) => `<tr><td>${esc(x.route_no)}</td><td>${x.fuel_used_l} L</td><td>${x.baseline_emission_kg} kg</td><td>${x.estimated_emission_kg} kg</td><td>${x.reduction_kg} kg</td>
       <td>${(x.reduction_rate * 100).toFixed(1)} %</td><td><button data-del="${x.id}">刪除(軟刪除)</button></td></tr>`));
 });
+$('rt_show_cancelled').onchange = () => loadCarbon();
 $('carbon').onclick = safe(async (e) => {
   if (e.target.dataset.est) { await api('POST', '/api/carbon/estimate', { route_id: Number(e.target.dataset.est) }, '碳排估算'); loadCarbon(); }
   if (e.target.dataset.del) { await api('DELETE', `/api/carbon/estimates/${e.target.dataset.del}`, null, '刪除估算'); loadCarbon(); }
@@ -295,6 +311,7 @@ $('carbon').onclick = safe(async (e) => {
 // ---- ESG
 let ESG_REPORTS = [];
 let ESG_DETAIL = null;
+const esgRate = (r) => (r.baseline_emission_kg > 0 ? (r.total_reduction_kg / r.baseline_emission_kg * 100).toFixed(1) + '%' : '—');
 function downloadEsgSummary(r) {
   const lines = [
     '智慧低碳外送路徑規劃與碳排放動態估算系統 — ESG 減碳成效模擬報告摘要',
@@ -303,10 +320,12 @@ function downloadEsgSummary(r) {
     `累計模擬訂單：${r.total_orders} 筆`,
     `總距離：${r.total_distance_km} km`,
     `總排放：${r.total_emission_kg} kgCO2e`,
+    `基準排放：${r.baseline_emission_kg ?? 0} kgCO2e`,
     `總減碳：${r.total_reduction_kg} kgCO2e`,
+    `減碳率：${esgRate(r)}（減碳量 ÷ 基準排放）`,
     `節省距離：${r.saved_distance_km} km`,
-    `統計期間：${r.period_start ? fmtTW(r.period_start) : '—'} ～ ${r.period_end ? fmtTW(r.period_end) : '—'}`,
-    '說明：數字為全部已估算路線的加總；減碳量＝基準排放 − 實際排放。本系統所有訂單皆為模擬資料。',
+    `統計期間：${r.period_start ? fmtTW(r.period_start) : '—'} ～ ${r.period_end ? fmtTW(r.period_end) : '—'}（最早與最晚一筆估算的產生時間）`,
+    '說明：數字為全部已估算路線的加總（不限統計期間）；減碳量＝基準排放 − 實際排放。本系統所有訂單皆為模擬資料。',
   ];
   const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
   const a = document.createElement('a');
@@ -347,10 +366,12 @@ $('esg').onclick = safe(async (e) => {
       <dt>累計模擬訂單</dt><dd>${r.total_orders} 筆</dd>
       <dt>總距離</dt><dd>${r.total_distance_km} km</dd>
       <dt>總排放</dt><dd>${r.total_emission_kg} kgCO₂e</dd>
+      <dt>基準排放</dt><dd>${r.baseline_emission_kg ?? 0} kgCO₂e</dd>
       <dt>總減碳</dt><dd>${r.total_reduction_kg} kgCO₂e</dd>
+      <dt>減碳率</dt><dd>${esgRate(r)}</dd>
       <dt>節省距離</dt><dd>${r.saved_distance_km} km</dd>
       <dt>統計期間</dt><dd>${r.period_start ? fmtTW(r.period_start) : '—'} ～ ${r.period_end ? fmtTW(r.period_end) : '—'}</dd>
-      </dl><p class="hint">數字為全部已估算路線的加總；減碳量＝基準排放 − 實際排放。</p>
+      </dl><p class="hint">數字為全部已估算路線的加總（不限統計期間）；統計期間為最早與最晚一筆估算的產生時間；減碳量＝基準排放 − 實際排放。</p>
       <button id="esg_dl">下載摘要 (.txt)</button></div>`;
     ESG_DETAIL = r;
   }

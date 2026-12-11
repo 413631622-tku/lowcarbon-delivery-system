@@ -24,7 +24,7 @@
   <div class="steps" id="demo_steps"><span data-s="1">① 選 5 筆訂單</span><span data-s="2">② 規劃路線</span><span data-s="3">③ 確認路線</span><span data-s="4">④ 估算碳排</span></div>
   <div id="demo_result"></div>
   <h3>最近碳排估算</h3><div class="tscroll"><table id="recent"></table></div>
-  <p class="hint">統計範圍：總距離統計「所有未取消的路線」；總排放／總減碳只統計「已有碳排估算的路線」。路線數統計未取消的路線。</p>
+  <p class="hint">統計範圍：總距離、總排放、總減碳、路線數都只統計「已有碳排估算且未取消的路線」，同一批路線一起算，所以總排放 ＝ 總距離 × 0.078 kgCO₂e/km（四捨五入誤差內一致）。還沒估算的草稿路線不計入。</p>
 </section>
 
 <section id="orders"><h2>訂單管理 <span class="sub">模擬訂單</span></h2>
@@ -32,9 +32,12 @@
     <input id="o_q" placeholder="搜尋單號／店家／收件人">
     <select id="o_fst"><option value="">全部狀態</option><option value="pending">待處理</option><option value="assigned">已指派</option><option value="delivered">已送達</option><option value="cancelled">已取消</option></select>
     <span id="o_count" class="hint"></span>
+    <button type="button" id="o_reset_pending" style="display:none">重置待處理訂單（管理員）</button>
+    <span id="o_reset_result" class="hint"></span>
   </div>
   <div class="tscroll" style="max-height:520px"><table id="ot"></table></div>
   <div class="pager"><button id="o_prev">上一頁</button><span id="o_pinfo" class="hint"></span><button id="o_next">下一頁</button></div>
+  <p class="hint">待處理訂單用完時，管理員可按「重置待處理訂單」補充到 50 筆：把已放棄路線的已指派訂單放回待處理，不足時再把最早的已送達模擬訂單改回待處理；不會刪除任何估算或報告，訂單總數維持 500 筆。</p>
   <h3>新增訂單</h3>
   <form class="inline" id="of"><input type="hidden" id="o_id">
     <label>店家名稱<input id="o_sn" placeholder="例如：模擬店家" required></label>
@@ -60,7 +63,7 @@
   <div class="tscroll"><table id="dt"></table></div></section>
 
 <section id="plan"><h2>路徑規劃</h2>
-  <p class="hint">① 勾選至少 5 筆「待處理」訂單 → ② 選擇外送員 → ③ 按「規劃路徑」→ ④ 在地圖上確認路線 → ⑤ 按「確認路線」。</p>
+  <p class="hint">① 勾選至少 5 筆「待處理」訂單 → ② 選擇外送員 → ③ 按「規劃路徑」→ ④ 在地圖上確認路線 → ⑤ 按「確認路線」。路線從外送員目前位置出發（若有位置資料），先前往第一家店；基準以同一出發點計算。未選外送員或外送員無位置資料時，路線從第一家店開始。</p>
   <form class="inline" id="pf">
     <label>外送員<select id="p_driver"></select></label>
     <label class="check"><input type="checkbox" id="p_force">強制備援</label>
@@ -83,11 +86,13 @@
 
 <section id="carbon"><h2>碳排估算</h2>
   <p class="hint">排放 ＝ 里程 × 0.078 kgCO2e/km；油耗 ＝ 里程 ÷ 52 km/L。基準＝每筆訂單各自從路線起點往返一趟（起點→店家→收件人→起點）的距離總和 × 0.078；減碳量 ＝ 基準 − 排放。只有「已確認」的路線可以估算；每條路線僅一筆估算，重複按會回傳同一筆。</p>
-  <h3>路線</h3><div class="tscroll"><table id="rt"></table></div>
+  <h3>路線</h3>
+  <p><label class="check"><input type="checkbox" id="rt_show_cancelled"> 顯示已取消的路線</label> <span id="rt_note" class="hint"></span></p>
+  <div class="tscroll"><table id="rt"></table></div>
   <h3>估算結果</h3><div class="tscroll"><table id="et"></table></div></section>
 
 <section id="esg"><h2>ESG 報告</h2>
-  <p class="hint">ESG 報告是成果總結單：累計模擬訂單滿 500 筆後，管理員可以產生，內容為全部已估算路線的加總（總單數、總里程、總排放、總減碳、省下的里程）。若自上一份報告後沒有新的估算資料，系統會拒絕重複產生。點「詳情」可查看中文卡片並下載摘要（.txt）。</p>
+  <p class="hint">ESG 報告是成果總結單：累計模擬訂單滿 500 筆後，管理員可以產生，內容為全部已估算路線的加總（總單數、總里程、總排放、總減碳、省下的里程、減碳率），不限統計期間；統計期間是指最早與最晚一筆估算的產生時間。若自上一份報告後沒有新的估算資料，系統會拒絕重複產生。點「詳情」可查看中文卡片並下載摘要（.txt）。</p>
   <p>累計模擬訂單：<span id="esg_n">0</span> / 500 <progress id="esg_p" max="500" value="0"></progress></p>
   <button id="esg_gen" class="primary">產生 ESG 報告（管理員）</button> <span id="esg_hint" class="hint"></span>
   <h3>報告列表</h3><div class="tscroll"><table id="gt"></table></div>

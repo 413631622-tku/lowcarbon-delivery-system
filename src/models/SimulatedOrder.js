@@ -53,4 +53,47 @@ function inRoute(db, id) {
   return false;
 }
 function remove(db, id) { return db.prepare('DELETE FROM simulated_orders WHERE id=?').run(id); }
-module.exports = { validate, list, get, create, update, remove, hasEstimate, inRoute };
+
+/**
+ * Replenish the pending pool (Part 3, P0-2) without touching any estimate or
+ * report. Two safe steps only:
+ *  A. 'assigned' orders that are NOT in any confirmed route (e.g. left behind
+ *     by abandoned draft routes) go back to pending.
+ *  B. If pending is still below `target` (default 50, the seeded count), flip
+ *     the oldest 'delivered' orders to pending — but never an order that is
+ *     in a non-cancelled route or has a carbon estimate.
+ * The 500-order ESG threshold is untouched: total non-cancelled orders never
+ * change, only their status.
+ */
+function resetPending(db, target = 50) {
+  let resetAssigned = 0, resetDelivered = 0;
+  const routes = db.prepare('SELECT stop_order, status FROM delivery_routes').all();
+  const inConfirmed = new Set();
+  for (const r of routes) {
+    if (r.status !== 'confirmed') continue;
+    try { for (const id of JSON.parse(r.stop_order)) inConfirmed.add(Number(id)); } catch (_) {}
+  }
+  let pending = db.prepare(`SELECT COUNT(*) c FROM simulated_orders WHERE status='pending'`).get().c;
+  // Step A is capped by the target too: never flip more assigned orders than
+  // needed to reach it (the seed itself has 55 'assigned' orders that were
+  // never in a route; flipping all of them would overshoot to 100 pending).
+  for (const o of db.prepare(`SELECT * FROM simulated_orders WHERE status='assigned' ORDER BY id ASC`).all()) {
+    if (pending >= target) break;
+    if (inConfirmed.has(o.id)) continue;
+    db.prepare(`UPDATE simulated_orders SET status='pending' WHERE id=?`).run(o.id);
+    resetAssigned++;
+    pending++;
+  }
+  if (pending < target) {
+    for (const o of db.prepare(`SELECT * FROM simulated_orders WHERE status='delivered' ORDER BY id ASC`).all()) {
+      if (pending >= target) break;
+      if (hasEstimate(db, o.id) || inRoute(db, o.id)) continue;
+      db.prepare(`UPDATE simulated_orders SET status='pending' WHERE id=?`).run(o.id);
+      resetDelivered++;
+      pending++;
+    }
+  }
+  const total = db.prepare(`SELECT COUNT(*) c FROM simulated_orders WHERE status='pending'`).get().c;
+  return { reset_assigned: resetAssigned, reset_delivered: resetDelivered, pending_total: total };
+}
+module.exports = { validate, list, get, create, update, remove, hasEstimate, inRoute, resetPending };

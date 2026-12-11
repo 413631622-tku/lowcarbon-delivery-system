@@ -6,6 +6,15 @@ const router = express.Router();
 const bad = (res, msg, s = 400) => res.status(s).json({ ok: false, error: msg });
 
 router.get('/', (req, res) => res.json({ ok: true, orders: Order.list(db) }));
+
+/** P0-2: admin-only replenishment of the pending pool (see Order.resetPending). */
+router.post('/reset-pending', (req, res) => {
+  if (req.session.user.role !== 'admin') return bad(res, '需要管理員權限', 403);
+  const target = Number(req.body?.target ?? 50);
+  if (!Number.isFinite(target) || target < 5 || target > 500) return bad(res, 'target 必須為 5..500 的數字');
+  res.json({ ok: true, ...Order.resetPending(db, target) });
+});
+
 router.post('/', (req, res) => {
   const errs = Order.validate(req.body || {});
   if (errs.length) return bad(res, errs.join('；'));

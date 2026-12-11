@@ -55,6 +55,19 @@ CREATE TABLE IF NOT EXISTS esg_reports(
   period_start TEXT, period_end TEXT, created_at TEXT NOT NULL, deleted_at TEXT);
 `);
 
+// --- Lightweight migrations (idempotent; safe on fresh and existing DBs) ---
+// Part 3: store the OSRM geometry + road flag + driver leg with the route at
+// plan time (P1-4), and store the ESG baseline so the reduction rate can be
+// shown from the report's own numbers (P1-6).
+{
+  const routeCols = db.prepare(`PRAGMA table_info(delivery_routes)`).all().map((c) => c.name);
+  if (!routeCols.includes('geometry')) db.exec(`ALTER TABLE delivery_routes ADD COLUMN geometry TEXT`);
+  if (!routeCols.includes('road_following')) db.exec(`ALTER TABLE delivery_routes ADD COLUMN road_following INTEGER NOT NULL DEFAULT 0`);
+  if (!routeCols.includes('driver_leg_km')) db.exec(`ALTER TABLE delivery_routes ADD COLUMN driver_leg_km REAL NOT NULL DEFAULT 0`);
+  const esgCols = db.prepare(`PRAGMA table_info(esg_reports)`).all().map((c) => c.name);
+  if (!esgCols.includes('baseline_emission_kg')) db.exec(`ALTER TABLE esg_reports ADD COLUMN baseline_emission_kg REAL NOT NULL DEFAULT 0`);
+}
+
 // Demo users (idempotent)
 User.ensureDemoUsers(db);
 // Default carbon factors (idempotent by name) so estimation works on a fresh DB
