@@ -4,8 +4,8 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="/style.css"></head>
 <body>
-<header><h1>智慧低碳外送路徑規劃與碳排放動態估算系統</h1>
-  <div><span id="who"></span><button id="logout">登出</button></div></header>
+<header><div class="brand"><svg class="leaf" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C7 6 4 9.5 4 14a8 8 0 0 0 16 0c0-4.5-3-8-8-12zm0 18a6 6 0 0 1-6-6c0-.5.1-1 .2-1.5C8 14 10 16 12 20z"/></svg><div><h1>智慧低碳外送</h1><p class="tagline">路徑規劃 × 碳排放動態估算</p></div></div>
+  <div class="userbox"><span id="who"></span><button id="logout" class="ghost">登出</button></div></header>
 <div id="msg"></div>
 <nav id="tabs">
   <button data-t="dash" class="active">儀表板</button><button data-t="orders">訂單管理</button>
@@ -13,41 +13,93 @@
   <button data-t="carbon">碳排估算</button><button data-t="esg">ESG 報告</button><button data-t="factors">碳排係數</button>
 </nav>
 <main>
-<section id="dash" class="active"><h2>儀表板</h2><div class="cards" id="cards"></div>
-  <h3>最近碳排估算</h3><div id="recent"></div></section>
+<section id="dash" class="active">
+  <h2>儀表板</h2>
+  <p class="hint">一次看懂今天的減碳成果：綠色是「省下來的碳」，數字越大越好。</p>
+  <div class="hero" id="cards"></div>
+  <div class="demo-box">
+    <div><b>第一次用？按一下跑完整流程</b><p class="hint">自動隨機選 5 筆待處理訂單 → 規劃路線 → 確認 → 估算碳排，結果直接顯示在這裡。</p></div>
+    <button id="demo_btn" class="primary">一鍵示範完整流程</button>
+  </div>
+  <div class="steps" id="demo_steps"><span data-s="1">① 選 5 筆訂單</span><span data-s="2">② 規劃路線</span><span data-s="3">③ 確認路線</span><span data-s="4">④ 估算碳排</span></div>
+  <div id="demo_result"></div>
+  <h3>最近碳排估算</h3><div class="tscroll"><table id="recent"></table></div>
+  <p class="hint">統計範圍：總距離統計「所有未取消的路線」；總排放／總減碳只統計「已有碳排估算的路線」。路線數統計未取消的路線。</p>
+</section>
 
-<section id="orders"><h2>訂單管理（模擬訂單）</h2>
+<section id="orders"><h2>訂單管理 <span class="sub">模擬訂單</span></h2>
+  <div class="inline filterbar">
+    <input id="o_q" placeholder="搜尋單號／店家／收件人">
+    <select id="o_fst"><option value="">全部狀態</option><option value="pending">待處理</option><option value="assigned">已指派</option><option value="delivered">已送達</option><option value="cancelled">已取消</option></select>
+    <span id="o_count" class="hint"></span>
+  </div>
+  <div class="tscroll" style="max-height:520px"><table id="ot"></table></div>
+  <div class="pager"><button id="o_prev">上一頁</button><span id="o_pinfo" class="hint"></span><button id="o_next">下一頁</button></div>
+  <h3>新增訂單</h3>
   <form class="inline" id="of"><input type="hidden" id="o_id">
-    <input id="o_sn" placeholder="店家名稱" required><input id="o_slat" placeholder="店家緯度" size="9" required><input id="o_slng" placeholder="店家經度" size="9" required>
-    <input id="o_rn" placeholder="收件人" required><input id="o_rlat" placeholder="收件緯度" size="9" required><input id="o_rlng" placeholder="收件經度" size="9" required>
-    <select id="o_st"><option>pending</option><option>assigned</option><option>delivered</option><option>cancelled</option></select>
-    <button type="button" id="o_rand">填入隨機座標</button><button type="submit" id="o_save">新增</button><button type="button" id="o_reset">清除</button></form>
-  <div class="scroll" style="max-height:520px"><table id="ot"></table></div></section>
+    <label>店家名稱<input id="o_sn" placeholder="例如：模擬店家" required></label>
+    <label>店家緯度<input id="o_slat" placeholder="25.03–25.10" size="9" required></label>
+    <label>店家經度<input id="o_slng" placeholder="121.50–121.58" size="9" required></label>
+    <label>收件人<input id="o_rn" placeholder="例如：模擬收件人" required></label>
+    <label>收件緯度<input id="o_rlat" placeholder="25.03–25.10" size="9" required></label>
+    <label>收件經度<input id="o_rlng" placeholder="121.50–121.58" size="9" required></label>
+    <label>狀態（新增時）<select id="o_st"><option value="pending">待處理</option><option value="assigned">已指派</option><option value="delivered">已送達</option><option value="cancelled">已取消</option></select></label>
+    <button type="button" id="o_rand">填入隨機座標</button><button type="submit" id="o_save" class="primary">新增</button><button type="button" id="o_reset">清除</button></form>
+  <p class="hint">座標範圍為台北市中心陸地區域（緯度 25.03–25.10，經度 121.50–121.58）。「填入隨機座標」會取店家隨機點，收件人在店家 1.5 公里內。</p>
+</section>
 
 <section id="drivers"><h2>外送員</h2>
-  <form class="inline" id="df"><input id="d_name" placeholder="姓名" required><input id="d_phone" placeholder="電話">
-    <input id="d_veh" placeholder="車輛" value="燃油機車"><input id="d_lat" placeholder="緯度" size="9"><input id="d_lng" placeholder="經度" size="9">
-    <select id="d_st"><option>available</option><option>busy</option><option>offline</option></select><button>新增外送員</button></form>
-  <table id="dt"></table></section>
+  <form class="inline" id="df">
+    <label>姓名<input id="d_name" placeholder="例如：模擬外送員 F" required></label>
+    <label>電話<input id="d_phone" placeholder="例如：0900-000-000"></label>
+    <label>車輛<input id="d_veh" placeholder="燃油機車" value="燃油機車"></label>
+    <label>緯度<input id="d_lat" placeholder="25.03–25.10" size="9"></label>
+    <label>經度<input id="d_lng" placeholder="121.50–121.58" size="9"></label>
+    <label>狀態<select id="d_st"><option value="available">可用</option><option value="busy">忙碌</option><option value="offline">離線</option></select></label>
+    <button class="primary">新增外送員</button></form>
+  <div class="tscroll"><table id="dt"></table></div></section>
 
 <section id="plan"><h2>路徑規劃</h2>
-  <p>勾選至少 5 筆「pending」訂單，選擇外送員後按規劃。</p>
-  <form class="inline" id="pf"><select id="p_driver"></select>
-    <label><input type="checkbox" id="p_force">強制備援</label><button>規劃路徑</button></form>
+  <p class="hint">① 勾選至少 5 筆「待處理」訂單 → ② 選擇外送員 → ③ 按「規劃路徑」→ ④ 在地圖上確認路線 → ⑤ 按「確認路線」。</p>
+  <form class="inline" id="pf">
+    <label>外送員<select id="p_driver"></select></label>
+    <label class="check"><input type="checkbox" id="p_force">強制備援</label>
+    <span class="hint">強制備援：不論訂單多少，都拆成每組最多 3 筆分開規劃。不勾選時，超過 12 筆或計算逾 5 秒才自動分群。</span>
+    <button class="primary">規劃路徑</button>
+    <button type="button" id="p_rand">隨機選 5 筆</button>
+    <button type="button" id="p_clear">清除選取</button>
+    <span id="p_count" class="hint">已選 0 筆（至少 5 筆）</span>
+  </form>
   <div id="plan_info"></div>
-  <div id="map"></div>
-  <div class="scroll"><table id="pt"></table></div></section>
+  <div class="plan-grid">
+    <div class="plan-side">
+      <div id="plan_legend" class="hint"></div>
+      <div id="plan_stops"></div>
+    </div>
+    <div id="map"></div>
+  </div>
+  <h3>待處理訂單（勾選規劃）</h3>
+  <div class="tscroll" style="max-height:320px"><table id="pt"></table></div></section>
 
-<section id="carbon"><h2>碳排估算</h2><h3>路線</h3><table id="rt"></table><h3>估算結果</h3><table id="et"></table></section>
+<section id="carbon"><h2>碳排估算</h2>
+  <p class="hint">排放 ＝ 里程 × 0.078 kgCO2e/km；油耗 ＝ 里程 ÷ 52 km/L。基準＝每筆訂單各自從路線起點往返一趟（起點→店家→收件人→起點）的距離總和 × 0.078；減碳量 ＝ 基準 − 排放。只有「已確認」的路線可以估算；每條路線僅一筆估算，重複按會回傳同一筆。</p>
+  <h3>路線</h3><div class="tscroll"><table id="rt"></table></div>
+  <h3>估算結果</h3><div class="tscroll"><table id="et"></table></div></section>
 
 <section id="esg"><h2>ESG 報告</h2>
+  <p class="hint">ESG 報告是成果總結單：累計模擬訂單滿 500 筆後，管理員可以產生，內容為全部已估算路線的加總（總單數、總里程、總排放、總減碳、省下的里程）。若自上一份報告後沒有新的估算資料，系統會拒絕重複產生。</p>
   <p>累計模擬訂單：<span id="esg_n">0</span> / 500 <progress id="esg_p" max="500" value="0"></progress></p>
-  <button id="esg_gen">產生 ESG 報告（管理員）</button>
-  <h3>報告列表</h3><table id="gt"></table><pre id="gd"></pre></section>
+  <button id="esg_gen" class="primary">產生 ESG 報告（管理員）</button> <span id="esg_hint" class="hint"></span>
+  <h3>報告列表</h3><div class="tscroll"><table id="gt"></table></div>
+  <p id="esg_note" class="hint"></p>
+  <div id="gd"></div></section>
 
-<section id="factors"><h2>碳排係數</h2><table id="ft"></table></section>
+<section id="factors"><h2>碳排係數</h2>
+  <p class="hint">係數決定估算結果。修改係數只影響之後新產生的估算，已經產生的估算不會改變。本頁為唯讀檢視。</p>
+  <div class="tscroll"><table id="ft"></table></div>
+  <div id="factor_roles"></div></section>
 </main>
-<footer>本系統所有訂單皆為模擬資料，非真實外送訂單。</footer>
+<footer>本系統所有訂單皆為模擬資料，非真實外送訂單。地圖：OpenStreetMap；道路路線：OSRM 公開示範伺服器（失敗時退回直線示意）。</footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="/app.js"></script>
 </body></html>

@@ -43,5 +43,14 @@ function hasEstimate(db, id) {
   }
   return false;
 }
+/** true if the order is referenced by any non-cancelled route (even without an estimate) */
+function inRoute(db, id) {
+  const routes = db.prepare(`SELECT stop_order FROM delivery_routes WHERE status!='cancelled'`).all();
+  for (const r of routes) {
+    let ids = []; try { ids = JSON.parse(r.stop_order); } catch (_) {}
+    if (ids.includes(Number(id))) return true;
+  }
+  return false;
+}
 function remove(db, id) { return db.prepare('DELETE FROM simulated_orders WHERE id=?').run(id); }
-module.exports = { validate, list, get, create, update, remove, hasEstimate };
+module.exports = { validate, list, get, create, update, remove, hasEstimate, inRoute };

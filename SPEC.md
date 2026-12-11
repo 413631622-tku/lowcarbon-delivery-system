@@ -93,14 +93,22 @@ esg_reports(id INTEGER PK, report_no TEXT UNIQUE NOT NULL, total_orders INTEGER 
 - `validateOrderBatch(orders)`: reject with a clear error unless orders.length >= 5
   AND every order has numeric store_lat/store_lng/recipient_lat/recipient_lng.
   Error message must say 至少 5 筆訂單 and which order is missing coordinates.
-- Distance: haversine km between two lat/lng points. Cache each pair in
-  `road_network_matrix` (getDistance() reads/writes that table).
+- Distance: haversine km between two lat/lng points, used for ORDERING (nearest by
+  full leg cost cur -> store -> recipient) and cached in `road_network_matrix`.
+  Final route distance/geometry come from OSRM (public demo server, no API key,
+  5 s timeout): one call through the ordered stops; on any failure fall back to
+  the haversine total + straight polyline and flag `road_following: false`.
+  Cache OSRM leg distances in `road_network_matrix` as well.
 - `calculateOptimalRoutes(orders, driverId)`: nearest-neighbour multi-point bundled
-  shortest route. Start at the first store, repeatedly visit the nearest unvisited
-  recipient point (store -> recipient per order, in visit order). Return
-  `{ route_no, driver_id, stop_order: [order ids in order], total_distance_km, stops: [...] }`
+  shortest route. Start at the first store, repeatedly visit the unvisited order
+  with the lowest full leg cost (cur -> store -> recipient), in visit order. Return
+  `{ route_no, driver_id, stop_order: [order ids in order], total_distance_km, stops: [...],
+  geometry: [[lat, lng], ...], road_following: true/false, duration_min }`
   and INSERT a `delivery_routes` row with status `draft`. State this is a
   nearest-neighbour TSP heuristic in README and in the API response field `algorithm`.
+- Confirming a route moves its pending orders to `assigned`; cancelling a confirmed
+  route moves its still-`assigned` orders back to `pending` (so a batch cannot be
+  planned twice).
 - `applyFallbackClustering(orders, driverId)`: if the route computation takes > 5 seconds
   OR orders.length > 12 (complexity guard — document it), split orders into groups of
   max 3, solve each group with calculateOptimalRoutes, return the grouped routes and
@@ -124,6 +132,9 @@ esg_reports(id INTEGER PK, report_no TEXT UNIQUE NOT NULL, total_orders INTEGER 
     route, so every estimate showed negative reduction. The midterm doc does
     not define the baseline formula; round-trip-per-order is the standard
     comparison and is documented in CarbonCalculator.js and README.)
+    Baseline distances use OSRM road distances (one call per order), falling
+    back to haversine per order — same unit as the route distance.
+  - Only `confirmed` routes can be estimated (draft returns 400).
   - INSERT one `carbon_estimates` row per route (1-to-1 with delivery_routes).
     If one already exists for the route, return the existing row (do not duplicate).
 - CarbonFactor seed rows (configured factors — label the source exactly as below):
@@ -141,7 +152,10 @@ esg_reports(id INTEGER PK, report_no TEXT UNIQUE NOT NULL, total_orders INTEGER 
   `esg_reports` row: total_orders, total_distance_km, total_emission_kg,
   total_reduction_kg, saved_distance_km (= baseline total distance - optimised total
   distance, summed from estimates via their routes), report_no `ESG-YYYYMMDD-###`.
-  Return the report.
+  Return the report. If the would-be aggregates are identical to the latest
+  report (no new estimate since it), refuse with 409 instead of minting a
+  duplicate. Dashboard: total_distance_km sums ALL non-cancelled routes;
+  total_emission_kg / total_reduction_kg sum estimated routes only.
 
 ## 5. Seed data (`src/seed.js`, `npm run seed`)
 - Deterministic-ish: seeded RNG (mulberry32, seed 413631622) so re-running gives the same data.

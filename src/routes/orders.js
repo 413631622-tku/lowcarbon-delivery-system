@@ -25,6 +25,7 @@ router.put('/:id', (req, res) => {
 router.delete('/:id', (req, res) => {
   if (!Order.get(db, req.params.id)) return bad(res, '找不到訂單', 404);
   if (Order.hasEstimate(db, req.params.id)) return bad(res, '此訂單已有碳排估算紀錄，不可刪除');
+  if (Order.inRoute(db, req.params.id)) return bad(res, '此訂單已被路線引用，不可刪除（請先取消該路線）');
   try { Order.remove(db, req.params.id); } catch (e) { return bad(res, '此訂單仍被路線引用，不可刪除'); }
   res.json({ ok: true });
 });

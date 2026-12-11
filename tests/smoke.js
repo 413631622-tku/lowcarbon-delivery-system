@@ -63,9 +63,16 @@ async function waitUp(srv) {
     check('>=5 orders plan a route', r.status === 200 && route && route.stop_order.length === 6 && r.json.fallback === false && /nearest/.test(r.json.algorithm), JSON.stringify(r.json).slice(0, 200));
     r = await call('POST', '/api/routes/plan', { order_ids: ids, force_fallback: true });
     check('force_fallback splits into groups of <=3', r.json.fallback === true && r.json.routes.length === 2 && r.json.routes.every((x) => x.stop_order.length <= 3));
+    const draftRoute = r.json.routes[0];
+    r = await call('POST', '/api/carbon/estimate', { route_id: draftRoute.route_id });
+    check('draft route cannot be estimated (400)', r.status === 400, JSON.stringify(r.json));
 
     r = await call('POST', '/api/routes/' + route.route_id + '/confirm');
     check('confirm draft route', r.status === 200 && r.json.route.status === 'confirmed');
+    r = await call('GET', '/api/orders/' + ids[0]);
+    check('confirmed route marks its orders assigned', r.json.order?.status === 'assigned', JSON.stringify(r.json));
+    r = await call('DELETE', '/api/orders/' + ids[0]);
+    check('order referenced by a route cannot be deleted (400)', r.status === 400, JSON.stringify(r.json));
     r = await call('POST', '/api/carbon/estimate', { route_id: route.route_id });
     const est = r.json.estimate;
     check('carbon estimate works', r.status === 200 && est && Math.abs(est.estimated_emission_kg - route.total_distance_km * 0.078) < 1e-4 && Math.abs(est.fuel_used_l - route.total_distance_km / 52) < 1e-4, JSON.stringify(r.json));

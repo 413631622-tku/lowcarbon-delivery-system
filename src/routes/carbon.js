@@ -9,10 +9,12 @@ const bad = (res, msg, s = 400) => res.status(s).json({ ok: false, error: msg })
 const admin = (req, res, next) => (req.session.user.role === 'admin' ? next() : bad(res, '需要管理員權限', 403));
 
 const router = express.Router();
-router.post('/estimate', (req, res) => {
-  const id = req.body?.route_id;
-  if (id == null) return bad(res, 'route_id 必填');
-  res.json({ ok: true, estimate: calc.estimateByRouteId(id) });
+router.post('/estimate', async (req, res, next) => {
+  try {
+    const id = req.body?.route_id;
+    if (id == null) return bad(res, 'route_id 必填');
+    res.json({ ok: true, estimate: await calc.estimateByRouteId(id) });
+  } catch (e) { next(e); }
 });
 router.get('/estimates', (req, res) => res.json({ ok: true, estimates: Estimate.list(db) }));
 router.delete('/estimates/:id', (req, res) => {

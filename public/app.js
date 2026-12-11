@@ -1,6 +1,13 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const STATUS_ZH = { pending: '待處理', assigned: '已指派', delivered: '已送達', cancelled: '已取消',
+  available: '可用', busy: '忙碌', offline: '離線', draft: '草稿', confirmed: '已確認' };
+const STATUS_PILL = { pending: 'pending', assigned: 'assigned', delivered: 'delivered', cancelled: 'cancelled',
+  available: 'available', busy: 'busy', offline: 'offline', draft: 'draft', confirmed: 'confirmed' };
+const zh = (s) => STATUS_ZH[s] || s;
+const pill = (s) => `<span class="pill pill-${STATUS_PILL[s] || 'draft'}">${esc(zh(s))}</span>`;
+const fmtTW = (iso) => { try { return new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false }); } catch (_) { return iso || ''; } };
 let ME = null, ORDERS = [], DRIVERS = [], map = null, layer = null;
 
 function show(text, ok = true) { const m = $('msg'); m.className = ok ? 'ok' : 'err'; m.textContent = text; }
@@ -23,35 +30,95 @@ function table(el, heads, rows) {
     (rows.length ? rows.join('') : `<tr><td colspan="${heads.length}">無資料</td></tr>`) + '</tbody>';
 }
 
-// ---- tabs
-$('tabs').onclick = (e) => {
-  const t = e.target.dataset.t; if (!t) return;
-  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b === e.target));
+function switchTab(t) {
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.t === t));
   document.querySelectorAll('main section').forEach((s) => s.classList.toggle('active', s.id === t));
   ({ dash: loadDash, orders: loadOrders, drivers: loadDrivers, plan: loadPlan, carbon: loadCarbon, esg: loadEsg, factors: loadFactors })[t]();
   if (t === 'plan' && map) setTimeout(() => map.invalidateSize(), 50);
-};
+}
+// ---- tabs
+$('tabs').onclick = (e) => { const t = e.target.dataset.t; if (t) switchTab(t); };
 $('logout').onclick = async () => { await api('POST', '/api/auth/logout').catch(() => {}); location.href = '/'; };
 
 // ---- dashboard
 const loadDash = safe(async () => {
   const d = await api('GET', '/api/carbon/dashboard');
-  const items = [['模擬訂單數', d.total_orders], ['路線數', d.total_routes], ['總距離 (km)', d.total_distance_km],
-    ['總排放 (kgCO2e)', d.total_emission_kg], ['總減碳 (kgCO2e)', d.total_reduction_kg]];
-  $('cards').innerHTML = items.map(([k, v]) => `<div class="card">${k}<b>${v}</b></div>`).join('');
+  const card = (label, v, unit, hero) => `<div class="card${hero ? ' hero-reduction' : ''}"><span class="card-label">${label}</span><b>${v} <span class="unit">${unit}</span></b></div>`;
+  $('cards').innerHTML =
+    card('總減碳', d.total_reduction_kg, 'kgCO₂e', true) +
+    card('總排放', d.total_emission_kg, 'kgCO₂e') +
+    card('總距離', d.total_distance_km, 'km') +
+    card('路線數', d.total_routes, '條') +
+    card('模擬訂單數', d.total_orders, '筆');
   const e = (await api('GET', '/api/carbon/estimates')).estimates.slice(0, 5);
-  table('recent', ['路線', '排放 kg', '基準 kg', '減碳 kg', '減碳率'],
-    e.map((x) => `<tr><td>${esc(x.route_no)}</td><td>${x.estimated_emission_kg}</td><td>${x.baseline_emission_kg}</td><td>${x.reduction_kg}</td><td>${(x.reduction_rate * 100).toFixed(1)}%</td></tr>`));
+  table('recent', ['路線', '排放', '基準', '減碳', '減碳率'],
+    e.map((x) => `<tr><td>${esc(x.route_no)}</td><td>${x.estimated_emission_kg} kg</td><td>${x.baseline_emission_kg} kg</td><td>${x.reduction_kg} kg</td><td>${(x.reduction_rate * 100).toFixed(1)} %</td></tr>`));
 });
 
-// ---- orders
+// ---- one-click demo: pick 5 random pending -> plan -> confirm -> estimate
+function demoStep(n, state) {
+  document.querySelectorAll('#demo_steps span').forEach((s) => {
+    const i = Number(s.dataset.s);
+    s.classList.toggle('done', i < n || (state === 'done' && i <= n));
+    s.classList.toggle('doing', state === 'doing' && i === n);
+    if (state === 'idle') s.classList.remove('done', 'doing');
+  });
+}
+$('demo_btn').onclick = safe(async () => {
+  const btn = $('demo_btn'); btn.disabled = true; demoStep(1, 'doing');
+  try {
+    const orders = (await api('GET', '/api/orders')).orders.filter((o) => o.status === 'pending');
+    if (orders.length < 5) throw new Error(`待處理訂單不足 5 筆（目前 ${orders.length} 筆）`);
+    const pick = [...orders].sort(() => Math.random() - 0.5).slice(0, 5);
+    const drivers = (await api('GET', '/api/drivers')).drivers;
+    const driver = drivers.find((d) => d.status === 'available') || drivers[0];
+    demoStep(2, 'doing');
+    const plan = await api('POST', '/api/routes/plan', { order_ids: pick.map((o) => o.id), driver_id: driver ? driver.id : null });
+    const results = [];
+    for (const r of plan.routes) {
+      demoStep(3, 'doing');
+      await api('POST', `/api/routes/${r.route_id}/confirm`);
+      demoStep(4, 'doing');
+      const est = await api('POST', '/api/carbon/estimate', { route_id: r.route_id });
+      results.push({ route_no: r.route_no, km: r.total_distance_km, em: est.estimate.estimated_emission_kg, red: est.estimate.reduction_kg, rate: est.estimate.reduction_rate });
+    }
+    demoStep(4, 'done');
+    $('demo_result').innerHTML = '<div class="report-card"><h3>示範完成</h3>' + results.map((x) =>
+      `<p>路線 ${esc(x.route_no)}：${x.km} km，排放 ${x.em} kg，減碳 ${x.red} kg（${(x.rate * 100).toFixed(1)}%）</p>`).join('') +
+      '<p class="hint">詳細路線請到「路徑規劃」查看地圖；估算明細請到「碳排估算」。</p></div>';
+    loadDash();
+  } catch (e) { demoStep(1, 'idle'); show(`一鍵示範失敗：${e.message}`, false); }
+  btn.disabled = false;
+});
+
+// ---- orders: search + status filter + pagination (20/page)
+let OQ = '', OFST = '', OPAGE = 1; const OPER = 20;
+function filteredOrders() {
+  const q = OQ.trim();
+  return ORDERS.filter((o) => (!OFST || o.status === OFST) &&
+    (!q || o.order_no.includes(q) || o.store_name.includes(q) || o.recipient_name.includes(q)));
+}
+function renderOrders() {
+  const list = filteredOrders();
+  const pages = Math.max(1, Math.ceil(list.length / OPER));
+  OPAGE = Math.min(OPAGE, pages);
+  const slice = list.slice((OPAGE - 1) * OPER, OPAGE * OPER);
+  table('ot', ['ID', '單號', '店家', '店家座標', '收件人', '收件座標', '狀態', '操作'],
+    slice.map((o) => `<tr><td>${o.id}</td><td>${esc(o.order_no)}</td><td>${esc(o.store_name)}</td><td>${f6(o.store_lat)}, ${f6(o.store_lng)}</td>
+      <td>${esc(o.recipient_name)}</td><td>${f6(o.recipient_lat)}, ${f6(o.recipient_lng)}</td><td>${pill(o.status)}</td>
+      <td><button data-edit="${o.id}">編輯</button> <button data-del="${o.id}">刪除</button></td></tr>`));
+  $('o_count').textContent = `共 ${list.length} 筆（全部 ${ORDERS.length} 筆）`;
+  $('o_pinfo').textContent = `第 ${OPAGE} / ${pages} 頁`;
+  $('o_prev').disabled = OPAGE <= 1; $('o_next').disabled = OPAGE >= pages;
+}
 const loadOrders = safe(async () => {
   ORDERS = (await api('GET', '/api/orders')).orders;
-  table('ot', ['ID', '單號', '店家', '店家座標', '收件人', '收件座標', '狀態', '操作'],
-    ORDERS.map((o) => `<tr><td>${o.id}</td><td>${esc(o.order_no)}</td><td>${esc(o.store_name)}</td><td>${f6(o.store_lat)}, ${f6(o.store_lng)}</td>
-      <td>${esc(o.recipient_name)}</td><td>${f6(o.recipient_lat)}, ${f6(o.recipient_lng)}</td><td>${o.status}</td>
-      <td><button data-edit="${o.id}">編輯</button> <button data-del="${o.id}">刪除</button></td></tr>`));
+  renderOrders();
 });
+$('o_q').oninput = (e) => { OQ = e.target.value; OPAGE = 1; renderOrders(); };
+$('o_fst').onchange = (e) => { OFST = e.target.value; OPAGE = 1; renderOrders(); };
+$('o_prev').onclick = () => { OPAGE--; renderOrders(); };
+$('o_next').onclick = () => { OPAGE++; renderOrders(); };
 const rr = (a, b) => (a + Math.random() * (b - a)).toFixed(6);
 const clamp6 = (v, lo, hi) => Math.min(hi, Math.max(lo, v)).toFixed(6);
 // Land-only box (Taipei city centre, same as seed.js): store random in the box,
@@ -86,7 +153,7 @@ $('ot').onclick = safe(async (e) => {
 const loadDrivers = safe(async () => {
   DRIVERS = (await api('GET', '/api/drivers')).drivers;
   table('dt', ['ID', '姓名', '電話', '車輛', '位置', '狀態', '操作'],
-    DRIVERS.map((d) => `<tr><td>${d.id}</td><td>${esc(d.name)}</td><td>${esc(d.phone)}</td><td>${esc(d.vehicle)}</td><td>${f6(d.current_lat)}, ${f6(d.current_lng)}</td><td>${d.status}</td>
+    DRIVERS.map((d) => `<tr><td>${d.id}</td><td>${esc(d.name)}</td><td>${esc(d.phone)}</td><td>${esc(d.vehicle)}</td><td>${f6(d.current_lat)}, ${f6(d.current_lng)}</td><td>${pill(d.status)}</td>
       <td><button data-del="${d.id}">刪除</button></td></tr>`));
 });
 const num = (v) => (v === '' ? null : parseFloat(v));
@@ -101,17 +168,32 @@ $('dt').onclick = safe(async (e) => {
   if (id && confirm('確定刪除？')) { await api('DELETE', `/api/drivers/${id}`, null, '刪除外送員'); loadDrivers(); }
 });
 
-// ---- plan
+// ---- plan (map-first)
 let LAST = null;
 const loadPlan = safe(async () => {
   ORDERS = (await api('GET', '/api/orders')).orders;
   DRIVERS = (await api('GET', '/api/drivers')).drivers;
-  $('p_driver').innerHTML = DRIVERS.map((d) => `<option value="${d.id}">${esc(d.name)} (${d.status})</option>`).join('');
+  $('p_driver').innerHTML = DRIVERS.map((d) => `<option value="${d.id}">${esc(d.name)}（${zh(d.status)}）${d.status === 'busy' ? ' — 忙碌，建議選可用者' : ''}</option>`).join('');
+  const avail = DRIVERS.find((d) => d.status === 'available');
+  if (avail) $('p_driver').value = String(avail.id);
   const pend = ORDERS.filter((o) => o.status === 'pending');
   table('pt', ['選取', '單號', '店家', '收件人'],
     pend.map((o) => `<tr><td><input type="checkbox" class="pick" value="${o.id}"></td><td>${esc(o.order_no)}</td><td>${esc(o.store_name)}</td><td>${esc(o.recipient_name)}</td></tr>`));
+  updatePickCount();
   initMap();
 });
+function updatePickCount() {
+  const n = document.querySelectorAll('.pick:checked').length;
+  $('p_count').textContent = `已選 ${n} 筆（至少 5 筆）`;
+}
+$('pt').addEventListener('change', updatePickCount);
+$('p_rand').onclick = () => {
+  const boxes = [...document.querySelectorAll('.pick')].sort(() => Math.random() - 0.5);
+  boxes.forEach((b) => { b.checked = false; });
+  boxes.slice(0, 5).forEach((b) => { b.checked = true; });
+  updatePickCount(); show('已隨機選取 5 筆待處理訂單');
+};
+$('p_clear').onclick = () => { document.querySelectorAll('.pick:checked').forEach((b) => { b.checked = false; }); updatePickCount(); };
 function initMap() {
   if (map || typeof L === 'undefined') { if (typeof L === 'undefined') show('Leaflet 地圖載入失敗（需要網路連線載入 CDN）', false); return; }
   map = L.map('map').setView([25.065, 121.54], 13);
@@ -125,12 +207,30 @@ $('pf').onsubmit = safe(async (e) => {
   const res = await api('POST', '/api/routes/plan', { order_ids: ids, driver_id, force_fallback: $('p_force').checked }, '路徑規劃');
   LAST = res; renderPlan(res);
 });
-function renderPlan(res) {
+function renderPlanInfo(res) {
   let h = `<p>演算法：${esc(res.algorithm)}　總距離：<b>${res.total_distance_km} km</b></p>`;
   if (res.fallback) h += `<div class="notice">⚠ 已啟用備援分群：${esc(res.reason)}（每組最多 3 筆）</div>`;
-  h += res.routes.map((r) => `<div>路線 ${esc(r.route_no)}（${r.total_distance_km} km，狀態 ${r.status}）
-    <button data-confirm="${r.route_id}">確認</button> <button data-cancel="${r.route_id}">取消</button></div>`).join('');
+  h += res.routes.map((r) => {
+    const badge = r.road_following === false
+      ? `<span class="road-badge straight">直線示意（道路服務暫時無法使用）</span>`
+      : `<span class="road-badge">沿道路行駛（OSRM）</span>`;
+    let line = `<div>路線 ${esc(r.route_no)}（${r.total_distance_km} km，狀態 ${pill(r.status)}） ${badge}`;
+    if (r.status === 'draft') line += ` <button data-confirm="${r.route_id}" class="primary">確認路線</button> <button data-cancel="${r.route_id}">取消路線</button>`;
+    else if (r.status === 'confirmed') line += ` <button data-goto-carbon="${r.route_id}" class="primary">下一步：去估算碳排</button> <button data-cancel="${r.route_id}">取消路線</button>`;
+    else line += ` <span class="hint">已取消</span>`;
+    return line + '</div>';
+  }).join('');
   $('plan_info').innerHTML = h;
+  $('plan_legend').innerHTML = '<b>圖例</b>' +
+    '<div class="legend-item"><span class="dot-rec">1</span> 收件人（紅色數字＝停靠順序）</div>' +
+    '<div class="legend-item"><span class="dot-store"></span> 店家（黑點）</div>' +
+    '<div class="legend-item"><span class="line-sample"></span> 規劃路線（沿道路行駛；道路服務不可用時改為直線示意）</div>';
+  const stopsHtml = res.routes.map((r) => `<h4>路線 ${esc(r.route_no)}</h4><ol>` +
+    r.stops.map((s) => `<li>#${s.seq} ${esc(s.order_no)}：${esc(s.store.name)} → ${esc(s.recipient.name)}（本段 ${s.leg_distance_km} km）</li>`).join('') + '</ol>').join('');
+  $('plan_stops').innerHTML = stopsHtml;
+}
+function renderPlan(res) {
+  renderPlanInfo(res);
   if (!layer) return;
   layer.clearLayers();
   const colors = ['#d62728', '#1f77b4', '#2ca02c', '#9467bd', '#ff7f0e', '#8c564b'];
@@ -143,26 +243,49 @@ function renderPlan(res) {
         .bindPopup(`#${s.seq} ${esc(s.order_no)} 收件：${esc(s.recipient.name)}`).addTo(layer);
       L.circleMarker([s.store.lat, s.store.lng], { radius: 5, color: '#333' }).bindPopup(`店家 ${esc(s.store.name)}`).addTo(layer);
     });
-    L.polyline(pts, { color: colors[ri % 6] }).addTo(layer); all.push(...pts);
+    // Road-following geometry when OSRM succeeded; otherwise the straight
+    // polyline through the stops (flagged 直線示意 in the info panel).
+    const line = (r.geometry && r.geometry.length > 2) ? r.geometry : pts;
+    L.polyline(line, { color: colors[ri % 6] }).addTo(layer);
+    all.push(...line);
   });
   if (all.length) { map.invalidateSize(); map.fitBounds(all, { padding: [30, 30] }); }
 }
 $('plan_info').onclick = safe(async (e) => {
-  const c = e.target.dataset.confirm, x = e.target.dataset.cancel;
-  if (c) await api('POST', `/api/routes/${c}/confirm`, null, '確認路線');
-  if (x) await api('POST', `/api/routes/${x}/cancel`, null, '取消路線');
+  const c = e.target.dataset.confirm, x = e.target.dataset.cancel, g = e.target.dataset.gotoCarbon;
+  if (g) { switchTab('carbon'); return; }
+  if (c) {
+    await api('POST', `/api/routes/${c}/confirm`, null, '確認路線');
+    if (LAST) { LAST.routes.forEach((r) => { if (String(r.route_id) === String(c)) r.status = 'confirmed'; }); renderPlanInfo(LAST); }
+    document.querySelectorAll('.pick:checked').forEach((b) => { b.checked = false; });
+    updatePickCount(); loadPlan();
+  }
+  if (x) {
+    await api('POST', `/api/routes/${x}/cancel`, null, '取消路線');
+    if (LAST) { LAST.routes.forEach((r) => { if (String(r.route_id) === String(x)) r.status = 'cancelled'; }); renderPlanInfo(LAST); }
+    loadPlan();
+  }
 });
 
 // ---- carbon
 const loadCarbon = safe(async () => {
   const routes = (await api('GET', '/api/routes')).routes;
-  table('rt', ['路線', '外送員', '訂單', '距離 km', '狀態', '操作'],
-    routes.map((r) => `<tr><td>${esc(r.route_no)}</td><td>${r.driver_id ?? ''}</td><td>${r.stop_order.length}</td><td>${r.total_distance_km}</td><td>${r.status}</td>
-      <td>${r.status !== 'cancelled' ? `<button data-est="${r.id}">估算碳排</button>` : ''}</td></tr>`));
+  DRIVERS = (await api('GET', '/api/drivers')).drivers;
+  const dname = Object.fromEntries(DRIVERS.map((d) => [d.id, d.name]));
   const es = (await api('GET', '/api/carbon/estimates')).estimates;
-  table('et', ['路線', '油耗 L', '基準 kg', '排放 kg', '減碳 kg', '減碳率', '操作'],
-    es.map((x) => `<tr><td>${esc(x.route_no)}</td><td>${x.fuel_used_l}</td><td>${x.baseline_emission_kg}</td><td>${x.estimated_emission_kg}</td><td>${x.reduction_kg}</td>
-      <td>${(x.reduction_rate * 100).toFixed(1)}%</td><td><button data-del="${x.id}">刪除(軟刪除)</button></td></tr>`));
+  const estimated = new Set(es.map((x) => x.route_id));
+  table('rt', ['路線', '外送員', '訂單', '距離 km', '狀態', '操作'],
+    routes.map((r) => {
+      let op = '';
+      if (r.status === 'cancelled') op = '<span class="hint">已取消</span>';
+      else if (r.status === 'draft') op = '<button disabled title="請先到路徑規劃確認路線">需先確認路線</button>';
+      else if (estimated.has(r.id)) op = '<button disabled>已估算 ✓</button>';
+      else op = `<button data-est="${r.id}" class="primary">估算碳排</button>`;
+      return `<tr><td>${esc(r.route_no)}</td><td>${esc(dname[r.driver_id] || '')}</td><td>${r.stop_order.length}</td><td>${r.total_distance_km}</td><td>${pill(r.status)}</td><td>${op}</td></tr>`;
+    }));
+  table('et', ['路線', '油耗', '基準', '排放', '減碳', '減碳率', '操作'],
+    es.map((x) => `<tr><td>${esc(x.route_no)}</td><td>${x.fuel_used_l} L</td><td>${x.baseline_emission_kg} kg</td><td>${x.estimated_emission_kg} kg</td><td>${x.reduction_kg} kg</td>
+      <td>${(x.reduction_rate * 100).toFixed(1)} %</td><td><button data-del="${x.id}">刪除(軟刪除)</button></td></tr>`));
 });
 $('carbon').onclick = safe(async (e) => {
   if (e.target.dataset.est) { await api('POST', '/api/carbon/estimate', { route_id: Number(e.target.dataset.est) }, '碳排估算'); loadCarbon(); }
@@ -170,26 +293,59 @@ $('carbon').onclick = safe(async (e) => {
 });
 
 // ---- ESG
+let ESG_REPORTS = [];
 const loadEsg = safe(async () => {
   const d = await api('GET', '/api/carbon/dashboard');
   $('esg_n').textContent = d.total_orders; $('esg_p').value = Math.min(500, d.total_orders);
   $('esg_gen').disabled = ME.role !== 'admin';
-  const rs = (await api('GET', '/api/esg/reports')).reports;
-  table('gt', ['報告編號', '訂單數', '總距離', '總排放', '總減碳', '節省距離', '操作'],
-    rs.map((r) => `<tr><td>${esc(r.report_no)}</td><td>${r.total_orders}</td><td>${r.total_distance_km}</td><td>${r.total_emission_kg}</td><td>${r.total_reduction_kg}</td><td>${r.saved_distance_km}</td>
+  ESG_REPORTS = (await api('GET', '/api/esg/reports')).reports;
+  const shown = ESG_REPORTS.slice(0, 20);
+  table('gt', ['報告編號', '訂單數', '總距離', '總排放', '總減碳', '節省距離', '產生時間', '操作'],
+    shown.map((r) => `<tr><td>${esc(r.report_no)}</td><td>${r.total_orders}</td><td>${r.total_distance_km} km</td><td>${r.total_emission_kg} kg</td><td>${r.total_reduction_kg} kg</td><td>${r.saved_distance_km} km</td><td>${fmtTW(r.created_at)}</td>
       <td><button data-view="${r.id}">詳情</button> <button data-del="${r.id}">刪除(軟刪除)</button></td></tr>`));
+  $('esg_note').textContent = ESG_REPORTS.length > 20 ? `僅顯示最新 20 筆，共 ${ESG_REPORTS.length} 筆報告。` : `共 ${ESG_REPORTS.length} 筆報告。`;
+  const latest = ESG_REPORTS[0];
+  $('esg_hint').textContent = (latest && latest.total_orders === d.total_orders && latest.total_emission_kg === d.total_emission_kg && latest.total_reduction_kg === d.total_reduction_kg)
+    ? `自最新報告（${latest.report_no}）後沒有新的估算資料，再產生會和它完全相同。`
+    : '';
 });
-$('esg_gen').onclick = safe(async () => { await api('POST', '/api/esg/generate', null, '產生 ESG 報告'); loadEsg(); });
+$('esg_gen').onclick = safe(async () => {
+  const d = await api('GET', '/api/carbon/dashboard');
+  const latest = ESG_REPORTS[0];
+  if (latest && latest.total_orders === d.total_orders && latest.total_emission_kg === d.total_emission_kg && latest.total_reduction_kg === d.total_reduction_kg) {
+    if (!confirm(`自最新報告（${latest.report_no}）後沒有新的估算資料，產生的報告會和它完全相同，仍要產生嗎？`)) return;
+  }
+  await api('POST', '/api/esg/generate', null, '產生 ESG 報告'); loadEsg();
+});
 $('esg').onclick = safe(async (e) => {
-  if (e.target.dataset.view) $('gd').textContent = JSON.stringify((await api('GET', `/api/esg/reports/${e.target.dataset.view}`, null, '讀取報告')).report, null, 2);
+  if (e.target.dataset.view) {
+    const r = (await api('GET', `/api/esg/reports/${e.target.dataset.view}`, null, '讀取報告')).report;
+    $('gd').innerHTML = `<div class="report-card"><h3>ESG 報告 ${esc(r.report_no)}</h3><dl>
+      <dt>產生時間</dt><dd>${fmtTW(r.created_at)}</dd>
+      <dt>累計模擬訂單</dt><dd>${r.total_orders} 筆</dd>
+      <dt>總距離</dt><dd>${r.total_distance_km} km</dd>
+      <dt>總排放</dt><dd>${r.total_emission_kg} kgCO₂e</dd>
+      <dt>總減碳</dt><dd>${r.total_reduction_kg} kgCO₂e</dd>
+      <dt>節省距離</dt><dd>${r.saved_distance_km} km</dd>
+      <dt>統計期間</dt><dd>${r.period_start ? fmtTW(r.period_start) : '—'} ～ ${r.period_end ? fmtTW(r.period_end) : '—'}</dd>
+      </dl><p class="hint">數字為全部已估算路線的加總；減碳量＝基準排放 − 實際排放。</p></div>`;
+  }
   if (e.target.dataset.del) { await api('DELETE', `/api/esg/reports/${e.target.dataset.del}`, null, '刪除報告'); loadEsg(); }
 });
 
 // ---- factors
+const FACTOR_ROLES = [
+  { key: '碳排係數', role: '用途：計算「排放」。排放 ＝ 里程 × 0.078 kgCO₂e/km。數字越大，同一段路算出的排放越多。' },
+  { key: '油耗', role: '用途：計算「油耗」。油耗 ＝ 里程 ÷ 52 km/L。數字越大，同一段路算出的用油越少。' },
+];
 const loadFactors = safe(async () => {
   const fs = (await api('GET', '/api/factors')).factors;
   table('ft', ['ID', '名稱', '數值', '單位', '來源', '生效日', '啟用'],
     fs.map((f) => `<tr><td>${f.id}</td><td>${esc(f.name)}</td><td>${f.factor_value}</td><td>${esc(f.unit)}</td><td>${esc(f.source)}</td><td>${f.effective_date}</td><td>${f.is_active ? '是' : '否'}</td></tr>`));
+  $('factor_roles').innerHTML = fs.map((f) => {
+    const role = FACTOR_ROLES.find((x) => f.name.includes(x.key));
+    return `<div class="factor-role"><b>${esc(f.name)}（${f.factor_value} ${esc(f.unit)}）</b><br>${role ? role.role : ''}<br><span class="hint">來源：${esc(f.source)}，生效日 ${f.effective_date}。</span></div>`;
+  }).join('');
 });
 
 (async () => {

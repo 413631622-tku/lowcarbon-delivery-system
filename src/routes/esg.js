@@ -6,11 +6,13 @@ const calc = require('../services/CarbonCalculator');
 const router = express.Router();
 const bad = (res, msg, s = 400) => res.status(s).json({ ok: false, error: msg });
 
-router.post('/generate', (req, res) => {
-  if (req.session.user.role !== 'admin') return bad(res, '需要管理員權限', 403);
-  const r = calc.generateESGReport();
-  if (!r.ok) return res.status(400).json({ ok: false, error: r.error, total_orders: r.total_orders });
-  res.status(201).json({ ok: true, report: r.report });
+router.post('/generate', async (req, res, next) => {
+  try {
+    if (req.session.user.role !== 'admin') return bad(res, '需要管理員權限', 403);
+    const r = await calc.generateESGReport();
+    if (!r.ok) return res.status(r.status || 400).json({ ok: false, error: r.error, total_orders: r.total_orders, report_no: r.report_no });
+    res.status(201).json({ ok: true, report: r.report });
+  } catch (e) { next(e); }
 });
 router.get('/reports', (req, res) => res.json({ ok: true, reports: Report.list(db) }));
 router.get('/reports/:id', (req, res) => {
