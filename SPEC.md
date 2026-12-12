@@ -141,7 +141,12 @@ esg_reports(id INTEGER PK, report_no TEXT UNIQUE NOT NULL, total_orders INTEGER 
     Baseline distances use the same OSRM motorcycle-route approximation
     (one call per order; avoids highways/expressways, surface roads), falling
     back to haversine per order — same unit as the route distance.
-  - Only `confirmed` routes can be estimated (draft returns 400).
+  - UC-04 auto-estimate (Part 6): planning returns a non-persisted
+    `carbon_preview` per route (same calculation); confirming a route
+    automatically stores the estimate. Manual estimate remains for
+    re-estimate after soft-delete. Only `confirmed` routes can be
+    manually estimated (draft returns 400). Dashboard/ESG/recent count
+    confirmed routes' estimates only.
   - INSERT one `carbon_estimates` row per route (1-to-1 with delivery_routes).
     If one already exists for the route, return the existing row (do not duplicate).
 - CarbonFactor seed rows (configured factors — label the source exactly as below):
@@ -157,7 +162,8 @@ esg_reports(id INTEGER PK, report_no TEXT UNIQUE NOT NULL, total_orders INTEGER 
   return `{ ok:false, error:'累計模擬訂單未達 500 筆', total_orders }` with HTTP 400.
   If >= 500, aggregate all carbon_estimates (non-deleted) + routes and INSERT an
   `esg_reports` row: total_orders, total_distance_km, total_emission_kg,
-  total_reduction_kg, saved_distance_km (= baseline total distance - optimised total
+  total_reduction_kg, total_fuel_saved_l (= saved_distance_km / 52),
+  saved_distance_km (= baseline total distance - optimised total
   distance, summed from estimates via their routes), report_no `ESG-YYYYMMDD-###`.
   Return the report. If the would-be aggregates are identical to the latest
   report (no new estimate since it), refuse with 409 instead of minting a
@@ -196,8 +202,12 @@ esg_reports(id INTEGER PK, report_no TEXT UNIQUE NOT NULL, total_orders INTEGER 
   deleted_at column: instead set is_active=0. Document this.)
 - Routes: `POST /api/routes/plan {order_ids:[...], driver_id, force_fallback?}`
   -> validates batch (>=5), plans route(s), returns routes + algorithm + fallback flag.
-  `GET /api/routes`, `GET /api/routes/:id`, `POST /api/routes/:id/confirm`,
-  `POST /api/routes/:id/cancel`.
+  `GET /api/routes`, `GET /api/routes/:id`, `POST /api/routes/:id/confirm`
+  (auto-stores estimate, driver -> busy), `POST /api/routes/:id/cancel`
+  (confirmed -> draft, driver released if no other confirmed route;
+  draft -> cancelled). `POST /api/routes/matrix {order_ids}` -> pairwise
+  road-distance matrix for selected stops (max 12 stops, OSRM table
+  service, haversine fallback labelled).
 - Carbon: `POST /api/carbon/estimate {route_id}` -> estimate row.
   `GET /api/carbon/estimates` (exclude soft-deleted), `DELETE /api/carbon/estimates/:id`
   (soft delete only). `GET /api/carbon/dashboard` -> totals: total_orders,
@@ -213,12 +223,16 @@ esg_reports(id INTEGER PK, report_no TEXT UNIQUE NOT NULL, total_orders INTEGER 
 - `login.html` (default page when not logged in; login form, demo-account quick-fill buttons).
 - `index.html` single-page app after login, Traditional Chinese UI, sections/tabs:
   儀表板 (dashboard totals + recent estimates), 訂單管理 (table + add/edit form with
-  lat/lng fields + a "填入隨機座標" button), 外送員 (table + add form),
+  lat/lng fields + a "填入隨機座標" button), 外送員 (table + add/edit form),
   路徑規劃 (pick >=5 pending orders via checkboxes + driver select + Plan button,
   show the route on a Leaflet map with numbered markers + polyline, show distance,
-  fallback notice if triggered, Confirm/Cancel buttons, "強制備援" checkbox),
+  fallback notice if triggered, auto carbon preview per route,
+  確認派單/取消草稿/取消派單（轉草稿） buttons, "強制備援" checkbox,
+  road-network matrix generate/view),
   碳排估算 (estimate button per route, estimates table), ESG 報告 (generate button,
-  shows 500-order threshold progress, report list + detail), 碳排係數 (factors table).
+  shows 500-order threshold progress, report list + detail incl. fuel saved),
+  碳排係數 (factors table; admin create/edit form, general user read-only,
+  no delete button).
 - Every API call must show its result/error visibly on the page (no silent failures).
 - Top bar shows logged-in user + role + logout. Footer note:
   「本系統所有訂單皆為模擬資料，非真實外送訂單。」

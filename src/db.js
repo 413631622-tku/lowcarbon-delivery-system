@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS esg_reports(
   if (!routeCols.includes('driver_leg_km')) db.exec(`ALTER TABLE delivery_routes ADD COLUMN driver_leg_km REAL NOT NULL DEFAULT 0`);
   const esgCols = db.prepare(`PRAGMA table_info(esg_reports)`).all().map((c) => c.name);
   if (!esgCols.includes('baseline_emission_kg')) db.exec(`ALTER TABLE esg_reports ADD COLUMN baseline_emission_kg REAL NOT NULL DEFAULT 0`);
+  // Part 6: midterm ESGReport.totalFuelSavedL.
+  if (!esgCols.includes('total_fuel_saved_l')) db.exec(`ALTER TABLE esg_reports ADD COLUMN total_fuel_saved_l REAL NOT NULL DEFAULT 0`);
 }
 
 // Demo users (idempotent)

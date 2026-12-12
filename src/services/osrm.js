@@ -12,6 +12,7 @@
 // 失敗後 60 秒內不再重試（避免備援分群、基準計算連續等 5 秒逾時）。
 
 const OSRM_URL = 'https://routing.openstreetmap.de/routed-bike/route/v1/driving';
+const OSRM_TABLE_URL = 'https://routing.openstreetmap.de/routed-bike/table/v1/driving';
 const USER_AGENT = 'lowcarbon-delivery-system/1.0 (SA final project, Group 12; simulated motorcycle delivery routing)';
 const TIMEOUT_MS = 5000;
 let downUntil = 0;
@@ -62,3 +63,33 @@ async function fetchRoadRoute(waypoints) {
 }
 
 module.exports = { fetchRoadRoute, TIMEOUT_MS, OSRM_URL };
+
+/**
+ * Pairwise road-distance matrix (UC-01 RoadNetworkMatrix view) via the
+ * FOSSGIS OSRM table service, same bike profile as route planning.
+ * @param {Array<{lat:number,lng:number}>} points
+ * @returns {Promise<Array<Array<number|null>>>} distances in km (null = no road)
+ */
+async function fetchDistanceMatrix(points) {
+  if (!Array.isArray(points) || points.length < 2) throw new Error('路網矩陣需要至少 2 個點');
+  if (Date.now() < downUntil) throw new Error('OSRM 暫時不可用（冷卻中）');
+  const coords = points.map((p) => `${p.lng},${p.lat}`).join(';');
+  const url = `${OSRM_TABLE_URL}/${coords}?annotations=distance`;
+  let res;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'User-Agent': USER_AGENT } });
+  } catch (e) {
+    downUntil = Date.now() + 60000;
+    throw new Error(`OSRM 連線失敗：${e.message}`);
+  }
+  if (!res.ok) { downUntil = Date.now() + 60000; throw new Error(`OSRM HTTP ${res.status}`); }
+  const j = await res.json().catch(() => ({}));
+  if (j.code !== 'Ok' || !Array.isArray(j.distances)) {
+    downUntil = Date.now() + 60000;
+    throw new Error(`OSRM 回傳異常：${j.code || '無矩陣'}`);
+  }
+  return j.distances.map((row) => row.map((m) => (m == null ? null : Math.round((m / 1000) * 1000) / 1000)));
+}
+
+module.exports.fetchDistanceMatrix = fetchDistanceMatrix;
+module.exports.OSRM_TABLE_URL = OSRM_TABLE_URL;

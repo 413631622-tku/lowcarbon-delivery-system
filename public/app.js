@@ -41,7 +41,26 @@ $('tabs').onclick = (e) => { const t = e.target.dataset.t; if (t) switchTab(t); 
 $('logout').onclick = async () => { await api('POST', '/api/auth/logout').catch(() => {}); location.href = '/'; };
 
 // ---- dashboard
-const loadDash = safe(async () => {
+const loadDash = safe$('f_reset').onclick = () => { $('ff').reset(); $('f_id').value = ''; $('f_save').textContent = '新增係數'; };
+$('ff').onsubmit = safe(async (e) => {
+  e.preventDefault();
+  const b = { name: $('f_name').value, factor_value: parseFloat($('f_value').value), unit: $('f_unit').value,
+    source: $('f_source').value, effective_date: $('f_date').value, is_active: Number($('f_active').value) };
+  const id = $('f_id').value;
+  await api(id ? 'PUT' : 'POST', id ? `/api/factors/${id}` : '/api/factors', b, id ? '更新碳排係數' : '新增碳排係數');
+  $('f_reset').click(); loadFactors();
+});
+$('ft').onclick = safe(async (e) => {
+  const ed = e.target.dataset.fedit;
+  if (!ed) return;
+  const f = FACTORS.find((x) => x.id == ed);
+  $('f_id').value = f.id; $('f_name').value = f.name; $('f_value').value = f.factor_value;
+  $('f_unit').value = f.unit; $('f_source').value = f.source; $('f_date').value = f.effective_date;
+  $('f_active').value = String(f.is_active); $('f_save').textContent = '儲存修改';
+  show(`編輯碳排係數 ${f.name}`);
+});
+
+(async () => {
   const d = await api('GET', '/api/carbon/dashboard');
   const card = (label, v, unit, kind) => `<div class="card${kind ? ' card-' + kind : ''}${kind === 'reduction' ? ' hero-reduction' : ''}"><span class="card-label">${label}</span><b>${v} <span class="unit">${unit}</span></b></div>`;
   $('cards').innerHTML =
@@ -168,17 +187,26 @@ const loadDrivers = safe(async () => {
   DRIVERS = (await api('GET', '/api/drivers')).drivers;
   table('dt', ['ID', '姓名', '電話', '車輛', '位置', '狀態', '操作'],
     DRIVERS.map((d) => `<tr><td>${d.id}</td><td>${esc(d.name)}</td><td>${esc(d.phone)}</td><td>${esc(d.vehicle)}</td><td>${f6(d.current_lat)}, ${f6(d.current_lng)}</td><td>${pill(d.status)}</td>
-      <td><button data-del="${d.id}">刪除</button></td></tr>`));
+      <td><button data-edit="${d.id}">編輯</button> <button data-del="${d.id}">刪除</button></td></tr>`));
 });
 const num = (v) => (v === '' ? null : parseFloat(v));
+$('d_reset').onclick = () => { $('df').reset(); $('d_id').value = ''; $('d_veh').value = '燃油機車'; $('d_save').textContent = '新增外送員'; };
 $('df').onsubmit = safe(async (e) => {
   e.preventDefault();
-  await api('POST', '/api/drivers', { name: $('d_name').value, phone: $('d_phone').value, vehicle: $('d_veh').value,
-    current_lat: num($('d_lat').value), current_lng: num($('d_lng').value), status: $('d_st').value }, '新增外送員');
-  $('df').reset(); loadDrivers();
+  const b = { name: $('d_name').value, phone: $('d_phone').value, vehicle: $('d_veh').value,
+    current_lat: num($('d_lat').value), current_lng: num($('d_lng').value), status: $('d_st').value };
+  const id = $('d_id').value;
+  await api(id ? 'PUT' : 'POST', id ? `/api/drivers/${id}` : '/api/drivers', b, id ? '更新外送員' : '新增外送員');
+  $('d_reset').click(); loadDrivers();
 });
 $('dt').onclick = safe(async (e) => {
-  const id = e.target.dataset.del;
+  const ed = e.target.dataset.edit, id = e.target.dataset.del;
+  if (ed) {
+    const d = DRIVERS.find((x) => x.id == ed);
+    $('d_id').value = d.id; $('d_name').value = d.name; $('d_phone').value = d.phone || '';
+    $('d_veh').value = d.vehicle || ''; $('d_lat').value = d.current_lat ?? ''; $('d_lng').value = d.current_lng ?? '';
+    $('d_st').value = d.status; $('d_save').textContent = '儲存修改'; show(`編輯外送員 ${d.name}`);
+  }
   if (id && confirm('確定刪除？')) { await api('DELETE', `/api/drivers/${id}`, null, '刪除外送員'); loadDrivers(); }
 });
 
@@ -208,6 +236,19 @@ $('p_rand').onclick = () => {
   updatePickCount(); show('已隨機選取 5 筆待處理訂單');
 };
 $('p_clear').onclick = () => { document.querySelectorAll('.pick:checked').forEach((b) => { b.checked = false; }); updatePickCount(); };
+$('p_matrix').onclick = safe(async () => {
+  const ids = [...document.querySelectorAll('.pick:checked')].map((c) => Number(c.value));
+  if (!ids.length) { show('請先勾選訂單再產生路網距離矩陣', false); return; }
+  const r = await api('POST', '/api/routes/matrix', { order_ids: ids }, '產生／同步路網距離矩陣');
+  const head = '<tr><th>停靠點＼停靠點</th>' + r.stops.map((st) => `<th>${esc(st.label)}</th>`).join('') + '</tr>';
+  const body = r.stops.map((st, i) => `<tr><th>${esc(st.label)}</th>` +
+    r.distances_km[i].map((d) => `<td>${d == null ? '—' : d}</td>`).join('') + '</tr>').join('');
+  $('matrix_box').innerHTML = `<h3>路網距離矩陣（km）</h3>
+    <p class="hint">${r.road_following
+      ? '來源：OSRM 平面道路距離（機車路線近似，避開高速公路與快速道路），即時產生／同步，未儲存於資料庫。'
+      : '⚠ 道路服務暫時無法使用，以下為直線距離（haversine），非道路距離。'}</p>
+    <div class="tscroll"><table class="matrix">${head}${body}</table></div>`;
+});
 function initMap() {
   if (map || typeof L === 'undefined') { if (typeof L === 'undefined') show('Leaflet 地圖載入失敗（需要網路連線載入 CDN）', false); return; }
   map = L.map('map').setView([25.065, 121.54], 13);
@@ -229,8 +270,16 @@ function renderPlanInfo(res) {
       ? `<span class="road-badge straight">直線示意（道路服務暫時無法使用）</span>`
       : `<span class="road-badge">機車路線：沿平面道路行駛，避開高速公路與快速道路（OSRM）</span>`;
     let line = `<div>路線 ${esc(r.route_no)}（${r.total_distance_km} km，狀態 ${pill(r.status)}） ${badge}${r.driver_leg_km ? ` <span class="hint">含外送員前往第一家店 ${r.driver_leg_km} km</span>` : ''}`;
-    if (r.status === 'draft') line += ` <button data-confirm="${r.route_id}" class="primary">確認路線</button> <button data-cancel="${r.route_id}">取消路線</button>`;
-    else if (r.status === 'confirmed') line += ` <button data-goto-carbon="${r.route_id}" class="primary">下一步：去估算碳排</button> <button data-cancel="${r.route_id}">取消確認（退回草稿）</button>`;
+    // UC-04: carbon preview auto-computed at plan time, shown BEFORE the
+    // dispatcher decides 確認派單 / 取消草稿 (not yet stored while draft).
+    if (r.carbon_preview) {
+      const c = r.carbon_preview;
+      line += `<div class="carbon-preview">碳排預覽（自動估算，確認派單後儲存）：排放 <b>${c.estimated_emission_kg} kgCO₂e</b>，基準 ${c.baseline_emission_kg} kgCO₂e（基準距離 ${c.baseline_distance_km} km），減碳 <b>${c.reduction_kg} kgCO₂e（${(c.reduction_rate * 100).toFixed(1)}%）</b>，油耗 ${c.fuel_used_l} L</div>`;
+    } else if (r.carbon_preview_error) {
+      line += `<div class="hint">碳排預覽暫時無法計算：${esc(r.carbon_preview_error)}</div>`;
+    }
+    if (r.status === 'draft') line += ` <button data-confirm="${r.route_id}" class="primary">確認派單</button> <button data-cancel="${r.route_id}">取消草稿</button>`;
+    else if (r.status === 'confirmed') line += ` <span class="hint">已確認派單，碳排估算已自動儲存（見「碳排估算」頁）。</span> <button data-cancel="${r.route_id}">取消派單（轉草稿）</button>`;
     else line += ` <span class="hint">已取消</span>`;
     return line + '</div>';
   }).join('');
@@ -272,7 +321,7 @@ $('plan_info').onclick = safe(async (e) => {
   const c = e.target.dataset.confirm, x = e.target.dataset.cancel, g = e.target.dataset.gotoCarbon;
   if (g) { switchTab('carbon'); return; }
   if (c) {
-    await api('POST', `/api/routes/${c}/confirm`, null, '確認路線');
+    await api('POST', `/api/routes/${c}/confirm`, null, '確認派單（碳排估算已自動儲存）');
     if (LAST) { LAST.routes.forEach((r) => { if (String(r.route_id) === String(c)) r.status = 'confirmed'; }); renderPlanInfo(LAST); }
     document.querySelectorAll('.pick:checked').forEach((b) => { b.checked = false; });
     updatePickCount(); loadPlan();
@@ -311,8 +360,8 @@ const loadCarbon = safe(async () => {
 });
 $('rt_show_cancelled').onchange = () => loadCarbon();
 $('carbon').onclick = safe(async (e) => {
-  if (e.target.dataset.est) { await api('POST', '/api/carbon/estimate', { route_id: Number(e.target.dataset.est) }, '碳排估算'); loadCarbon(); }
-  if (e.target.dataset.del) { await api('DELETE', `/api/carbon/estimates/${e.target.dataset.del}`, null, '刪除估算'); loadCarbon(); }
+  if (e.target.dataset.est) { await api('POST', '/api/carbon/estimate', { route_id: Number(e.target.dataset.est) }, '碳排估算'); loadCarbon(); loadDash(); }
+  if (e.target.dataset.del) { await api('DELETE', `/api/carbon/estimates/${e.target.dataset.del}`, null, '刪除估算'); loadCarbon(); loadDash(); }
 });
 
 // ---- ESG
@@ -331,6 +380,7 @@ function downloadEsgSummary(r) {
     `總減碳：${r.total_reduction_kg} kgCO2e`,
     `減碳率：${esgRate(r)}（減碳量 ÷ 基準排放）`,
     `節省距離：${r.saved_distance_km} km`,
+    `節省燃油量：${r.total_fuel_saved_l ?? 0} L（節省距離 ÷ 52 km/L）`,
     `統計期間：${r.period_start ? fmtTW(r.period_start) : '—'} ～ ${r.period_end ? fmtTW(r.period_end) : '—'}（最早與最晚一筆估算的產生時間）`,
     '說明：數字為全部已估算路線的加總（不限統計期間）；減碳量＝基準排放 − 實際排放。本系統所有訂單皆為模擬資料。',
   ];
@@ -359,8 +409,11 @@ const loadEsg = safe(async () => {
 $('esg_gen').onclick = safe(async () => {
   const d = await api('GET', '/api/carbon/dashboard');
   const latest = ESG_REPORTS[0];
+  // No misleading confirm-then-409: with no new estimate data, say so once,
+  // clearly, and create nothing. The backend 409 remains as the guard.
   if (latest && latest.total_orders === d.total_orders && latest.total_emission_kg === d.total_emission_kg && latest.total_reduction_kg === d.total_reduction_kg) {
-    if (!confirm(`自最新報告（${latest.report_no}）後沒有新的估算資料，產生的報告會和它完全相同，仍要產生嗎？`)) return;
+    show(`自上一份報告（${latest.report_no}）後沒有新的估算資料，內容會完全相同，未重複產生。請先確認新路線（估算會自動儲存）再產生報告。`, false);
+    return;
   }
   await api('POST', '/api/esg/generate', null, '產生 ESG 報告'); loadEsg();
 });
@@ -377,6 +430,7 @@ $('esg').onclick = safe(async (e) => {
       <dt>總減碳</dt><dd>${r.total_reduction_kg} kgCO₂e</dd>
       <dt>減碳率</dt><dd>${esgRate(r)}</dd>
       <dt>節省距離</dt><dd>${r.saved_distance_km} km</dd>
+      <dt>節省燃油量</dt><dd>${r.total_fuel_saved_l ?? 0} L</dd>
       <dt>統計期間</dt><dd>${r.period_start ? fmtTW(r.period_start) : '—'} ～ ${r.period_end ? fmtTW(r.period_end) : '—'}</dd>
       </dl><p class="hint">數字為全部已估算路線的加總（不限統計期間）；統計期間為最早與最晚一筆估算的產生時間；減碳量＝基準排放 − 實際排放。</p>
       <button id="esg_dl">下載摘要 (.txt)</button></div>`;
@@ -390,10 +444,17 @@ const FACTOR_ROLES = [
   { key: '碳排係數', role: '用途：計算「排放」。排放 ＝ 里程 × 0.078 kgCO₂e/km。數字越大，同一段路算出的排放越多。' },
   { key: '油耗', role: '用途：計算「油耗」。油耗 ＝ 里程 ÷ 52 km/L。數字越大，同一段路算出的用油越少。' },
 ];
+let FACTORS = [];
 const loadFactors = safe(async () => {
-  const fs = (await api('GET', '/api/factors')).factors;
-  table('ft', ['ID', '名稱', '數值', '單位', '來源', '生效日', '啟用'],
-    fs.map((f) => `<tr><td>${f.id}</td><td>${esc(f.name)}</td><td>${f.factor_value}</td><td>${esc(f.unit)}</td><td>${esc(f.source)}</td><td>${f.effective_date}</td><td>${f.is_active ? '是' : '否'}</td></tr>`));
+  const isAdmin = ME && ME.role === 'admin';
+  $('ff').style.display = isAdmin ? '' : 'none';
+  $('factor_hint').textContent = isAdmin
+    ? '係數決定估算結果。管理員可新增或更新係數；修改係數只影響之後新產生的估算，已經產生的估算不會改變。係數不提供刪除（碳排領域不實體刪除，保留稽核軌跡）。'
+    : '係數決定估算結果。本頁為唯讀檢視：新增或更新係數需要管理員權限，請以 admin 登入。修改係數只影響之後新產生的估算，已經產生的估算不會改變。';
+  FACTORS = (await api('GET', '/api/factors')).factors;
+  const fs = FACTORS;
+  table('ft', ['ID', '名稱', '數值', '單位', '來源', '生效日', '啟用', ...(isAdmin ? ['操作'] : [])],
+    fs.map((f) => `<tr><td>${f.id}</td><td>${esc(f.name)}</td><td>${f.factor_value}</td><td>${esc(f.unit)}</td><td>${esc(f.source)}</td><td>${f.effective_date}</td><td>${f.is_active ? '是' : '否'}</td>${isAdmin ? `<td><button data-fedit="${f.id}">編輯</button></td>` : ''}</tr>`));
   $('factor_roles').innerHTML = fs.map((f) => {
     const role = FACTOR_ROLES.find((x) => f.name.includes(x.key));
     return `<div class="factor-role"><b>${esc(f.name)}（${f.factor_value} ${esc(f.unit)}）</b><br>${role ? role.role : ''}<br><span class="hint">來源：${esc(f.source)}，生效日 ${f.effective_date}。</span></div>`;

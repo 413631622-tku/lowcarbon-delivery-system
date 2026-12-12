@@ -18,13 +18,13 @@
   <p class="hint">一次看懂今天的減碳成果：總減碳用綠色顯示，數字越大越好；總排放用橘色顯示，數字越小越好。</p>
   <div class="hero" id="cards"></div>
   <div class="demo-box">
-    <div><b>第一次用？按一下跑完整流程</b><p class="hint">自動隨機選 5 筆待處理訂單 → 規劃路線 → 確認 → 估算碳排，結果直接顯示在這裡。</p></div>
+    <div><b>第一次用？按一下跑完整流程</b><p class="hint">自動隨機選 5 筆待處理訂單 → 規劃路線（自動顯示碳排預覽）→ 確認派單（自動儲存估算），結果直接顯示在這裡。</p></div>
     <button id="demo_btn" class="primary">一鍵示範完整流程</button>
   </div>
   <div class="steps" id="demo_steps"><span data-s="1">① 選 5 筆訂單</span><span data-s="2">② 規劃路線</span><span data-s="3">③ 確認路線</span><span data-s="4">④ 估算碳排</span></div>
   <div id="demo_result"></div>
   <h3>最近碳排估算</h3><div class="tscroll"><table id="recent"></table></div>
-  <p class="hint">統計範圍：總距離、總排放、總減碳、路線數都只統計「已有碳排估算且未取消的路線」，同一批路線一起算，所以總排放 ＝ 總距離 × 0.078 kgCO₂e/km（四捨五入誤差內一致）。還沒估算的草稿路線不計入。</p>
+  <p class="hint">統計範圍：總距離、總排放、總減碳、路線數都只統計「已確認且已有碳排估算的路線」，同一批路線一起算，所以總排放 ＝ 總距離 × 0.078 kgCO₂e/km（四捨五入誤差內一致）。還沒估算的草稿路線不計入。</p>
 </section>
 
 <section id="orders"><h2>訂單管理 <span class="sub">模擬訂單</span></h2>
@@ -52,18 +52,19 @@
 </section>
 
 <section id="drivers"><h2>外送員</h2>
-  <form class="inline" id="df">
+  <form class="inline" id="df"><input type="hidden" id="d_id">
     <label>姓名<input id="d_name" placeholder="例如：模擬外送員 F" required></label>
     <label>電話<input id="d_phone" placeholder="例如：0900-000-000"></label>
     <label>車輛<input id="d_veh" placeholder="燃油機車" value="燃油機車"></label>
     <label>緯度<input id="d_lat" placeholder="例如 25.055" size="9"></label>
     <label>經度<input id="d_lng" placeholder="例如 121.545" size="9"></label>
     <label>狀態<select id="d_st"><option value="available">可用</option><option value="busy">忙碌</option><option value="offline">離線</option></select></label>
-    <button class="primary">新增外送員</button></form>
+    <button class="primary" id="d_save">新增外送員</button><button type="button" id="d_reset">清除</button></form>
+  <p class="hint">確認派單後，該外送員狀態會自動變為「忙碌」；取消派單（退回草稿）後，若他沒有其他已確認路線，狀態會自動回到「可用」。</p>
   <div class="tscroll"><table id="dt"></table></div></section>
 
 <section id="plan"><h2>路徑規劃</h2>
-  <p class="hint">① 勾選至少 5 筆「待處理」訂單 → ② 選擇外送員 → ③ 按「規劃路徑」→ ④ 在地圖上確認路線 → ⑤ 按「確認路線」。路線從外送員目前位置出發（若有位置資料），先前往第一家店；基準以同一出發點計算。未選外送員或外送員無位置資料時，路線從第一家店開始。本系統為機車外送，路線避開高速公路與快速道路，走平面道路。</p>
+  <p class="hint">① 勾選至少 5 筆「待處理」訂單 → ② 選擇外送員 → ③ 按「規劃路徑」，系統會自動估算並顯示每條路線的碳排預覽（排放、基準、減碳量與減碳率）→ ④ 看完減碳效益，在地圖上確認路線 → ⑤ 按「確認派單」（估算會自動儲存），或按「取消草稿」。路線從外送員目前位置出發（若有位置資料），先前往第一家店；基準以同一出發點計算。未選外送員或外送員無位置資料時，路線從第一家店開始。本系統為機車外送，路線避開高速公路與快速道路，走平面道路。</p>
   <form class="inline" id="pf">
     <label>外送員<select id="p_driver"></select></label>
     <label class="check"><input type="checkbox" id="p_force">強制備援</label>
@@ -74,6 +75,9 @@
     <span id="p_count" class="hint">已選 0 筆（至少 5 筆）</span>
   </form>
   <div id="plan_info"></div>
+  <p><button type="button" id="p_matrix">產生／同步路網距離矩陣</button>
+  <span class="hint">以目前勾選訂單的店家／收件人停靠點（最多 12 個停靠點＝6 筆訂單），即時向 OSRM 取得兩兩之間的平面道路距離（km）；道路服務不可用時退回直線距離並標示。</span></p>
+  <div id="matrix_box"></div>
   <div class="plan-grid">
     <div class="plan-side">
       <div id="plan_legend" class="hint"></div>
@@ -85,14 +89,14 @@
   <div class="tscroll" style="max-height:320px"><table id="pt"></table></div></section>
 
 <section id="carbon"><h2>碳排估算</h2>
-  <p class="hint">排放 ＝ 里程 × 0.078 kgCO2e/km；油耗 ＝ 里程 ÷ 52 km/L。基準＝每筆訂單各自從路線起點往返一趟（起點→店家→收件人→起點）的距離總和 × 0.078；減碳量 ＝ 基準 − 排放。路線與基準皆為機車路線，避開高速公路與快速道路，走平面道路，兩邊口徑一致。只有「已確認」的路線可以估算；每條路線僅一筆估算，重複按會回傳同一筆。</p>
+  <p class="hint">排放 ＝ 里程 × 0.078 kgCO2e/km；油耗 ＝ 里程 ÷ 52 km/L。基準＝每筆訂單各自從路線起點往返一趟（起點→店家→收件人→起點）的距離總和 × 0.078；減碳量 ＝ 基準 − 排放。路線與基準皆為機車路線，避開高速公路與快速道路，走平面道路，兩邊口徑一致。規劃路線時系統已自動顯示碳排預覽，確認派單時估算會自動儲存；「估算碳排」按鈕保留給刪除估算後重新估算，或已確認但尚無估算的路線。每條路線僅一筆估算，重複按會回傳同一筆。</p>
   <h3>路線</h3>
   <p><label class="check"><input type="checkbox" id="rt_show_cancelled"> 顯示已取消的路線</label> <span id="rt_note" class="hint"></span></p>
   <div class="tscroll"><table id="rt"></table></div>
   <h3>估算結果</h3><div class="tscroll"><table id="et"></table></div></section>
 
 <section id="esg"><h2>ESG 報告</h2>
-  <p class="hint">ESG 報告是成果總結單：累計模擬訂單滿 500 筆後，管理員可以產生，內容為全部已估算路線的加總（總單數、總里程、總排放、總減碳、省下的里程、減碳率），不限統計期間；統計期間是指最早與最晚一筆估算的產生時間。若自上一份報告後沒有新的估算資料，系統會拒絕重複產生。點「詳情」可查看中文卡片並下載摘要（.txt）。</p>
+  <p class="hint">ESG 報告是成果總結單：累計模擬訂單滿 500 筆後，管理員可以產生，內容為全部已估算路線的加總（總單數、總里程、總排放、總減碳、省下的里程、節省燃油量、減碳率），不限統計期間；統計期間是指最早與最晚一筆估算的產生時間。若自上一份報告後沒有新的估算資料，系統會拒絕重複產生。點「詳情」可查看中文卡片並下載摘要（.txt）。</p>
   <p>累計模擬訂單：<span id="esg_n">0</span> / 500 <progress id="esg_p" max="500" value="0"></progress></p>
   <button id="esg_gen" class="primary">產生 ESG 報告（管理員）</button> <span id="esg_hint" class="hint"></span>
   <h3>報告列表</h3><div class="tscroll"><table id="gt"></table></div>
@@ -100,7 +104,15 @@
   <div id="gd"></div></section>
 
 <section id="factors"><h2>碳排係數</h2>
-  <p class="hint">係數決定估算結果。修改係數只影響之後新產生的估算，已經產生的估算不會改變。本頁為唯讀檢視。</p>
+  <p class="hint" id="factor_hint">係數決定估算結果。管理員可新增或更新係數；修改係數只影響之後新產生的估算，已經產生的估算不會改變。係數不提供刪除（碳排領域不實體刪除，保留稽核軌跡）。</p>
+  <form class="inline" id="ff" style="display:none"><input type="hidden" id="f_id">
+    <label>名稱<input id="f_name" placeholder="例如：燃油機車每公里碳排係數" required></label>
+    <label>數值<input id="f_value" placeholder="例如 0.078" size="9" required></label>
+    <label>單位<input id="f_unit" placeholder="kgCO2e/km" required></label>
+    <label>來源<input id="f_source" placeholder="例如：環境部公告" required></label>
+    <label>生效日<input id="f_date" type="date" required></label>
+    <label>啟用<select id="f_active"><option value="1">是</option><option value="0">否</option></select></label>
+    <button class="primary" id="f_save">新增係數</button><button type="button" id="f_reset">清除</button></form>
   <div class="tscroll"><table id="ft"></table></div>
   <div id="factor_roles"></div></section>
 </main>

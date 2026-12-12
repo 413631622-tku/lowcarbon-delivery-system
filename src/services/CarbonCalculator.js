@@ -93,17 +93,43 @@ async function baselineKmAsync(route) {
 }
 
 class CarbonCalculator {
+  /**
+   * Shared calculation for the persisted estimate and the plan-time preview
+   * (UC-04): same factors, same baseline (same routing endpoint), so the
+   * preview a dispatcher sees before confirming matches the estimate stored
+   * on confirm.
+   */
+  async _computeValues(route, factor) {
+    const f = factor || activeFactors();
+    const emission = route.total_distance_km * f.emission_per_km;
+    const fuel = route.total_distance_km / f.km_per_l;
+    const baseKm = await baselineKmAsync(route);
+    const baseline = baseKm * f.emission_per_km;
+    const reduction = baseline - emission;
+    return { route_id: route.id, total_distance_km: route.total_distance_km,
+      baseline_distance_km: r6(baseKm), fuel_used_l: r6(fuel), baseline_emission_kg: r6(baseline),
+      estimated_emission_kg: r6(emission), reduction_kg: r6(reduction),
+      reduction_rate: baseline > 0 ? r6(reduction / baseline) : 0 };
+  }
+
+  /**
+   * UC-04 auto-estimate preview (Activity/Sequence steps 13-20): computed
+   * right after planning, shown with the route BEFORE the dispatcher
+   * confirms or cancels-to-draft. Deliberately NOT persisted, so a draft
+   * route never pollutes dashboard/ESG totals; confirming the route stores
+   * the estimate (see POST /api/routes/:id/confirm).
+   */
+  async previewRouteEmission(route, factor) {
+    return { preview: true, ...(await this._computeValues(route, factor)) };
+  }
+
   /** factor optional: {emission_per_km, km_per_l}; default = ACTIVE CarbonFactor rows */
   async estimateRouteEmission(route, factor) {
     const existing = Estimate.getByRoute(db, route.id);
     if (existing && !existing.deleted_at) return existing;
-    const f = factor || activeFactors();
-    const emission = route.total_distance_km * f.emission_per_km;
-    const fuel = route.total_distance_km / f.km_per_l;
-    const baseline = (await baselineKmAsync(route)) * f.emission_per_km;
-    const reduction = baseline - emission;
-    const values = { route_id: route.id, fuel_used_l: r6(fuel), baseline_emission_kg: r6(baseline),
-      estimated_emission_kg: r6(emission), reduction_kg: r6(reduction), reduction_rate: baseline > 0 ? r6(reduction / baseline) : 0 };
+    const c = await this._computeValues(route, factor);
+    const values = { route_id: c.route_id, fuel_used_l: c.fuel_used_l, baseline_emission_kg: c.baseline_emission_kg,
+      estimated_emission_kg: c.estimated_emission_kg, reduction_kg: c.reduction_kg, reduction_rate: c.reduction_rate };
     // A soft-deleted estimate must not block re-estimation: getByRoute has
     // no deleted_at filter (by design, for audit lookups) and route_id is
     // UNIQUE, so resurrect that row with the recalculated values instead of
@@ -128,10 +154,13 @@ class CarbonCalculator {
     // only over estimated ones (live: 273.591 km vs 7.897 kg, while
     // 273.591 x 0.078 = 21.34 kg), so the numbers visibly did not add up.
     // With this set, total_emission = total_distance x 0.078 (within rounding).
+    // Part 6: only CONFIRMED routes count — a draft preview is never stored,
+    // and an estimate kept for audit after cancel-to-draft is excluded
+    // until the route is confirmed again.
     const s = one(`SELECT COUNT(DISTINCT r.id) rt, COALESCE(SUM(r.total_distance_km),0) d,
         COALESCE(SUM(e.estimated_emission_kg),0) em, COALESCE(SUM(e.reduction_kg),0) rd
       FROM carbon_estimates e JOIN delivery_routes r ON r.id=e.route_id
-      WHERE e.deleted_at IS NULL AND r.status!='cancelled'`);
+      WHERE e.deleted_at IS NULL AND r.status='confirmed'`);
     return { total_orders: t, total_routes: s.rt, total_distance_km: r6(s.d), total_emission_kg: r6(s.em), total_reduction_kg: r6(s.rd) };
   }
 
@@ -139,7 +168,7 @@ class CarbonCalculator {
     const total = db.prepare(`SELECT COUNT(*) c FROM simulated_orders WHERE status!='cancelled'`).get().c;
     if (total < ESG_THRESHOLD) return { ok: false, status: 400, error: '累計模擬訂單未達 500 筆', total_orders: total };
     const rows = db.prepare(`SELECT e.*, r.total_distance_km, r.stop_order, r.driver_id FROM carbon_estimates e
-      JOIN delivery_routes r ON r.id=e.route_id WHERE e.deleted_at IS NULL`).all();
+      JOIN delivery_routes r ON r.id=e.route_id WHERE e.deleted_at IS NULL AND r.status='confirmed'`).all();
     let dist = 0, em = 0, red = 0, baseKg = 0, baseKm = 0;
     for (const x of rows) {
       dist += x.total_distance_km; em += x.estimated_emission_kg; red += x.reduction_kg; baseKg += x.baseline_emission_kg;
@@ -147,8 +176,13 @@ class CarbonCalculator {
     // Road-based baseline, one OSRM round-trip per order, in parallel.
     const baseParts = await Promise.all(rows.map((x) => baselineKmAsync({ stop_order: JSON.parse(x.stop_order), driver_id: x.driver_id })));
     baseKm = baseParts.reduce((s, v) => s + v, 0);
+    // Part 6: midterm ESGReport.totalFuelSavedL = saved distance / fuel
+    // factor (km/L), i.e. baseline fuel - actual fuel (same value).
+    let kmPerL = 52;
+    try { kmPerL = activeFactors().km_per_l; } catch (_) { /* keep 52 */ }
     const agg = { total_orders: total, total_distance_km: r6(dist), total_emission_kg: r6(em),
-      total_reduction_kg: r6(red), saved_distance_km: r6(baseKm - dist), baseline_emission_kg: r6(baseKg) };
+      total_reduction_kg: r6(red), saved_distance_km: r6(baseKm - dist), baseline_emission_kg: r6(baseKg),
+      total_fuel_saved_l: r6((baseKm - dist) / kmPerL) };
     // Duplicate guard: if the latest report already has exactly these
     // aggregates, nothing new has been estimated since it — refuse to mint
     // another identical report (live had 510 identical copies).
@@ -156,7 +190,8 @@ class CarbonCalculator {
     if (latest && latest.total_orders === agg.total_orders && latest.total_distance_km === agg.total_distance_km
       && latest.total_emission_kg === agg.total_emission_kg && latest.total_reduction_kg === agg.total_reduction_kg
       && latest.saved_distance_km === agg.saved_distance_km
-      && (latest.baseline_emission_kg ?? 0) === agg.baseline_emission_kg) {
+      && (latest.baseline_emission_kg ?? 0) === agg.baseline_emission_kg
+      && (latest.total_fuel_saved_l ?? 0) === agg.total_fuel_saved_l) {
       return { ok: false, status: 409, error: `自上一份報告（${latest.report_no}）後沒有新的估算資料，內容完全相同，未重複產生`, report_no: latest.report_no };
     }
     // P1-5: totals are the sum of ALL estimated routes ever, not just the

@@ -190,6 +190,29 @@ class RouteOptimizer {
     return { fallback: false, algorithm: r.algorithm, routes: [r], total_distance_km: r.total_distance_km };
   }
 
+  /**
+   * Driver status linkage (UC-05, Part 6): confirming a route marks its
+   * driver busy; cancelling a confirmed route back to draft returns the
+   * driver to available UNLESS they still have another confirmed route.
+   * Cancelling a draft never touches driver status. An offline driver is
+   * left offline on release (only busy -> available is automatic).
+   */
+  _setDriverBusy(driverId) {
+    if (driverId == null) return;
+    const Driver = require('../models/DeliveryDriver');
+    const d = Driver.get(db, driverId);
+    if (d && d.status !== 'busy') Driver.update(db, driverId, { status: 'busy' });
+  }
+  _releaseDriver(driverId) {
+    if (driverId == null) return;
+    const still = db.prepare(
+      `SELECT COUNT(*) c FROM delivery_routes WHERE driver_id=? AND status='confirmed'`).get(driverId).c;
+    if (still > 0) return;
+    const Driver = require('../models/DeliveryDriver');
+    const d = Driver.get(db, driverId);
+    if (d && d.status === 'busy') Driver.update(db, driverId, { status: 'available' });
+  }
+
   confirmRoute(id) {
     const r = Route.get(db, id);
     if (!r) throw Object.assign(new Error('找不到路線'), { status: 404 });
@@ -201,6 +224,7 @@ class RouteOptimizer {
       const o = Order.get(db, oid);
       if (o && o.status === 'pending') { try { Order.update(db, oid, { status: 'assigned' }); } catch (_) {} }
     }
+    this._setDriverBusy(r.driver_id);
     return out;
   }
 
@@ -219,6 +243,7 @@ class RouteOptimizer {
         const o = Order.get(db, oid);
         if (o && o.status === 'assigned') { try { Order.update(db, oid, { status: 'pending' }); } catch (_) {} }
       }
+      this._releaseDriver(r.driver_id);
       return out;
     }
     return Route.setStatus(db, id, 'cancelled');

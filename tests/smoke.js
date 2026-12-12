@@ -63,12 +63,38 @@ async function waitUp(srv) {
     const route = r.json.routes?.[0];
     check('>=5 orders plan a route', r.status === 200 && route && route.stop_order.length === 6 && r.json.fallback === false && /nearest/.test(r.json.algorithm), JSON.stringify(r.json).slice(0, 200));
     check('plan response carries stored geometry + road flag', Array.isArray(route.geometry) && route.geometry.length > 2 && typeof route.road_following === 'boolean', `geom=${route.geometry?.length}`);
+    // UC-04 (Part 6): plan auto-computes a carbon preview, shown before
+    // confirm, but a draft must not pollute dashboard totals.
+    check('plan returns auto carbon preview (emission = km x 0.078)',
+      !!route.carbon_preview && route.carbon_preview.preview === true
+      && Math.abs(route.carbon_preview.estimated_emission_kg - route.total_distance_km * 0.078) < 1e-4
+      && Math.abs(route.carbon_preview.fuel_used_l - route.total_distance_km / 52) < 1e-4
+      && route.carbon_preview.baseline_emission_kg > 0,
+      JSON.stringify(route.carbon_preview));
+    r = await call('GET', '/api/carbon/dashboard');
+    check('draft preview does not pollute dashboard totals',
+      r.json.total_routes === 0 && r.json.total_emission_kg === 0 && r.json.total_distance_km === 0,
+      JSON.stringify(r.json));
+    r = await call('GET', '/api/carbon/estimates');
+    check('draft preview is not persisted as an estimate', r.json.estimates.length === 0, JSON.stringify(r.json));
+    // UC-01 RoadNetworkMatrix view: pairwise distances for selected stops.
+    r = await call('POST', '/api/routes/matrix', { order_ids: ids.slice(0, 5) });
+    check('road network matrix returns 10x10 labelled distances',
+      r.status === 200 && r.json.stops.length === 10 && r.json.distances_km.length === 10
+      && r.json.distances_km.every((row) => row.length === 10)
+      && r.json.distances_km[0][0] === 0 && (r.json.source === 'osrm' || r.json.source === 'haversine'),
+      JSON.stringify(r.json).slice(0, 200));
+    r = await call('POST', '/api/routes/matrix', { order_ids: ids.slice(0, 7) });
+    check('road network matrix caps at 12 stops (400)', r.status === 400, JSON.stringify(r.json));
     r = await call('GET', '/api/routes/' + route.route_id);
     check('GET route returns the stored geometry (no re-plan)', r.status === 200 && JSON.stringify(r.json.geometry) === JSON.stringify(route.geometry) && r.json.road_following === route.road_following, JSON.stringify(r.json).slice(0, 200));
     r = await call('POST', '/api/routes/plan', { order_ids: ids.slice(0, 6) });
     check('planning the same order set twice is refused (409)', r.status === 409 && /已有相同訂單組合/.test(r.json.error || ''), JSON.stringify(r.json));
     r = await call('POST', '/api/routes/plan', { order_ids: ids.slice(6, 12), force_fallback: true });
     check('force_fallback splits into groups of <=3', r.json.fallback === true && r.json.routes.length === 2 && r.json.routes.every((x) => x.stop_order.length <= 3));
+    check('fallback routes each carry a carbon preview',
+      r.json.routes.every((x) => x.carbon_preview && Math.abs(x.carbon_preview.estimated_emission_kg - x.total_distance_km * 0.078) < 1e-4),
+      JSON.stringify(r.json.routes.map((x) => x.carbon_preview)));
     const draftRoute = r.json.routes[0];
     r = await call('POST', '/api/carbon/estimate', { route_id: draftRoute.route_id });
     check('draft route cannot be estimated (400)', r.status === 400, JSON.stringify(r.json));
@@ -91,12 +117,21 @@ async function waitUp(srv) {
 
     r = await call('POST', '/api/routes/' + route.route_id + '/confirm');
     check('confirm draft route', r.status === 200 && r.json.route.status === 'confirmed');
+    check('confirm auto-creates the persisted estimate (UC-04)',
+      !!r.json.estimate && Math.abs(r.json.estimate.estimated_emission_kg - route.total_distance_km * 0.078) < 1e-4,
+      JSON.stringify(r.json).slice(0, 300));
+    const autoEstId = r.json.estimate?.id;
     r = await call('GET', '/api/orders/' + ids[0]);
     check('confirmed route marks its orders assigned', r.json.order?.status === 'assigned', JSON.stringify(r.json));
     r = await call('POST', '/api/routes/' + route.route_id + '/cancel');
     check('cancel confirmed route returns it to draft (取消轉為草稿)', r.status === 200 && r.json.route.status === 'draft', JSON.stringify(r.json));
     r = await call('GET', '/api/orders/' + ids[0]);
     check('cancelled-back-to-draft route returns orders to pending', r.json.order?.status === 'pending', JSON.stringify(r.json));
+    r = await call('GET', '/api/carbon/dashboard');
+    check('cancel-to-draft excludes its estimate from dashboard',
+      r.json.total_routes === 0 && r.json.total_emission_kg === 0, JSON.stringify(r.json));
+    r = await call('GET', '/api/carbon/estimates');
+    check('cancel-to-draft hides its estimate from the list', r.json.estimates.length === 0, JSON.stringify(r.json));
     r = await call('POST', '/api/routes/' + route.route_id + '/confirm');
     check('re-confirm draft route', r.status === 200 && r.json.route.status === 'confirmed');
     r = await call('DELETE', '/api/orders/' + ids[0]);
@@ -105,7 +140,7 @@ async function waitUp(srv) {
     const est = r.json.estimate;
     check('carbon estimate works', r.status === 200 && est && Math.abs(est.estimated_emission_kg - route.total_distance_km * 0.078) < 1e-4 && Math.abs(est.fuel_used_l - route.total_distance_km / 52) < 1e-4, JSON.stringify(r.json));
     r = await call('POST', '/api/carbon/estimate', { route_id: route.route_id });
-    check('estimate is not duplicated', r.json.estimate?.id === est.id);
+    check('estimate is not duplicated', r.json.estimate?.id === est.id && est.id === autoEstId);
     // P0-1: dashboard numbers must add up over the SAME set (estimated,
     // non-cancelled routes): emission = distance x 0.078, and route count is
     // the count of that set (here exactly 1 estimated route so far).
@@ -145,12 +180,55 @@ async function waitUp(srv) {
     r = await call('GET', '/api/carbon/estimates');
     check('resurrected estimate appears in list', r.json.estimates.length === 1 && r.json.estimates[0].route_id === route.route_id, JSON.stringify(r.json));
 
+    // UC-05 driver status linkage: confirm -> busy, cancel-to-draft -> available.
+    r = await call('POST', '/api/routes/' + drvRoute.route_id + '/confirm');
+    check('confirm driver route auto-estimates', r.status === 200 && !!r.json.estimate, JSON.stringify(r.json).slice(0, 200));
+    r = await call('GET', '/api/drivers');
+    check('confirming a route marks its driver busy',
+      r.json.drivers.find((d) => d.id === driverId)?.status === 'busy', JSON.stringify(r.json.drivers));
+    r = await call('POST', '/api/routes/' + drvRoute.route_id + '/cancel');
+    check('cancel driver route back to draft', r.status === 200 && r.json.route.status === 'draft');
+    r = await call('GET', '/api/drivers');
+    check('cancel-to-draft returns driver to available (no other confirmed route)',
+      r.json.drivers.find((d) => d.id === driverId)?.status === 'available', JSON.stringify(r.json.drivers));
+    r = await call('GET', '/api/carbon/estimates');
+    check('driver route estimate excluded again after cancel-to-draft', r.json.estimates.length === 1, JSON.stringify(r.json));
+    // Driver edit (UC-01 U) via PUT.
+    r = await call('PUT', '/api/drivers/' + driverId, { phone: '0900-000-100', status: 'available' });
+    check('driver edit via PUT works', r.status === 200 && r.json.driver.phone === '0900-000-100', JSON.stringify(r.json));
+
     r = await call('POST', '/api/esg/generate', null, demoCookie);
     check('ESG generate forbidden for general user (403)', r.status === 403);
     r = await call('POST', '/api/esg/generate');
     check('ESG generate returns 400 before 500 orders', r.status === 400 && /未達 500 筆/.test(r.json.error || ''), JSON.stringify(r.json));
+    // ESG totalFuelSavedL: bulk-insert simulated orders to reach 500, then
+    // generate and hand-check fuel saved = saved distance / 52.
+    {
+      const Database = require('better-sqlite3');
+      const raw = new Database(path.join(tmp, 'test.db'));
+      const cur = raw.prepare(`SELECT COUNT(*) c FROM simulated_orders WHERE status!='cancelled'`).get().c;
+      const ins = raw.prepare(`INSERT INTO simulated_orders(order_no,store_name,store_lat,store_lng,recipient_name,recipient_lat,recipient_lng,status,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?)`);
+      const now = new Date().toISOString();
+      for (let i = cur; i < 500; i++) ins.run(`BULK-${i}`, '模擬店家', 25.05, 121.54, '模擬收件人', 25.055, 121.545, 'delivered', now);
+      raw.close();
+    }
+    r = await call('POST', '/api/esg/generate');
+    const esg = r.json.report;
+    check('ESG report carries total_fuel_saved_l = saved_distance_km / 52',
+      r.status === 201 && esg && Math.abs(esg.total_fuel_saved_l - esg.saved_distance_km / 52) < 1e-4,
+      JSON.stringify(r.json));
+    r = await call('POST', '/api/esg/generate');
+    check('ESG duplicate generation blocked (409)', r.status === 409, JSON.stringify(r.json));
     r = await call('POST', '/api/factors', { name: 'x', factor_value: 1, unit: 'u', source: 's', effective_date: '2024-01-01' }, demoCookie);
     check('factor create forbidden for general user (403)', r.status === 403);
+    r = await call('POST', '/api/factors', { name: '測試係數', factor_value: 0.1, unit: 'kgCO2e/km', source: '測試來源', effective_date: '2024-01-01', is_active: 0 });
+    const testFactorId = r.json.factor?.id;
+    check('factor create works for admin (UC-02 C)', r.status === 201 && !!testFactorId, JSON.stringify(r.json));
+    r = await call('PUT', '/api/factors/' + testFactorId, { factor_value: 0.2 }, demoCookie);
+    check('factor update forbidden for general user (403)', r.status === 403);
+    r = await call('PUT', '/api/factors/' + testFactorId, { factor_value: 0.2 });
+    check('factor update works for admin (UC-02 U)', r.status === 200 && r.json.factor.factor_value === 0.2, JSON.stringify(r.json));
   } catch (e) {
     console.log('FAIL: unexpected error ' + e.message); failed++;
   } finally {
