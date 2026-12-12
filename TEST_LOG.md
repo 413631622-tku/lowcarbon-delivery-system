@@ -181,3 +181,7 @@ Live 站的測試資料（5 條路線、3 筆估算、510 份重複 ESG 報告�
 - 確認派單：估算自動儲存（id=1，數值與預覽相同），外送員 A 狀態 `available → busy`；儀表板 1 條路線、13.442 km、排放 1.048476 kg、減碳 0.353886 kg；最近估算來源 API 立即回傳該筆（儀表板未更新問題未重現，見 AUDIT 第六部分第 8 點）。
 - ESG：產生 `ESG-20261212-001`（201），總距離 13.442 km、節省距離 4.537 km、節省燃油量 0.08725 L（4.537 ÷ 52 精確一致）；立即重複產生回 409。
 - 測試後本機 `data/app.db` 重建為乾淨種子（500／5／2／2，0 路線／估算／報告，delivered 395／assigned 55／pending 50），測試伺服器已停止。公開站尚未重新部署。
+
+## 2026-12-12 app.js 初始化錯誤修正
+
+外部檢查者抓到 `safe$ is not defined` / `loadDash` TDZ，查證屬實（係數 handler 誤植進 loadDash）。還原 loadDash、handler 移回係數區段；新增 tests/frontend.js 並納入 npm test，舊版驗證會 FAIL、新版 PASS 且儀表板卡片渲染。

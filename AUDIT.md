@@ -566,3 +566,7 @@
 - 碳排視覺化圖表與優化前後對照圖：使用者先前暫停（「現不要改」），本輪未做。
 - 外送員 Actor 通知介面：未做（第二批候選）。
 - 路網矩陣儲存／外部資料庫同步：不做，採即時 OSRM 檢視並明說。
+
+## Part 7 — app.js 初始化錯誤（2026-12-12 外部檢查者抓到，已修）
+
+第一批修正部署後，外部檢查者實測發現 `app.js:44 Uncaught ReferenceError: safe$ is not defined` 與 `Cannot access loadDash before initialization`，登入後動態資料全空白。查證屬實：係數表單 handler 被誤植進 `loadDash` 定義中段，儀表板函式被截斷。後端 57 項測試全過也沒抓到，因為沒有前端執行測試。已還原 `loadDash`、將係數 handler 移回係數區段，並新增 `tests/frontend.js`（stub DOM 執行 app.js，初始化 ReferenceError/TDZ 即失敗，且驗證儀表板卡片有渲染；已確認舊版會被此測試擋下）。`npm test` 現含前端測試。

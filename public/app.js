@@ -41,26 +41,7 @@ $('tabs').onclick = (e) => { const t = e.target.dataset.t; if (t) switchTab(t); 
 $('logout').onclick = async () => { await api('POST', '/api/auth/logout').catch(() => {}); location.href = '/'; };
 
 // ---- dashboard
-const loadDash = safe$('f_reset').onclick = () => { $('ff').reset(); $('f_id').value = ''; $('f_save').textContent = '新增係數'; };
-$('ff').onsubmit = safe(async (e) => {
-  e.preventDefault();
-  const b = { name: $('f_name').value, factor_value: parseFloat($('f_value').value), unit: $('f_unit').value,
-    source: $('f_source').value, effective_date: $('f_date').value, is_active: Number($('f_active').value) };
-  const id = $('f_id').value;
-  await api(id ? 'PUT' : 'POST', id ? `/api/factors/${id}` : '/api/factors', b, id ? '更新碳排係數' : '新增碳排係數');
-  $('f_reset').click(); loadFactors();
-});
-$('ft').onclick = safe(async (e) => {
-  const ed = e.target.dataset.fedit;
-  if (!ed) return;
-  const f = FACTORS.find((x) => x.id == ed);
-  $('f_id').value = f.id; $('f_name').value = f.name; $('f_value').value = f.factor_value;
-  $('f_unit').value = f.unit; $('f_source').value = f.source; $('f_date').value = f.effective_date;
-  $('f_active').value = String(f.is_active); $('f_save').textContent = '儲存修改';
-  show(`編輯碳排係數 ${f.name}`);
-});
-
-(async () => {
+const loadDash = safe(async () => {
   const d = await api('GET', '/api/carbon/dashboard');
   const card = (label, v, unit, kind) => `<div class="card${kind ? ' card-' + kind : ''}${kind === 'reduction' ? ' hero-reduction' : ''}"><span class="card-label">${label}</span><b>${v} <span class="unit">${unit}</span></b></div>`;
   $('cards').innerHTML =
@@ -459,6 +440,25 @@ const loadFactors = safe(async () => {
     const role = FACTOR_ROLES.find((x) => f.name.includes(x.key));
     return `<div class="factor-role"><b>${esc(f.name)}（${f.factor_value} ${esc(f.unit)}）</b><br>${role ? role.role : ''}<br><span class="hint">來源：${esc(f.source)}，生效日 ${f.effective_date}。</span></div>`;
   }).join('');
+});
+
+$('f_reset').onclick = () => { $('ff').reset(); $('f_id').value = ''; $('f_save').textContent = '新增係數'; };
+$('ff').onsubmit = safe(async (e) => {
+  e.preventDefault();
+  const b = { name: $('f_name').value, factor_value: parseFloat($('f_value').value), unit: $('f_unit').value,
+    source: $('f_source').value, effective_date: $('f_date').value, is_active: Number($('f_active').value) };
+  const id = $('f_id').value;
+  await api(id ? 'PUT' : 'POST', id ? `/api/factors/${id}` : '/api/factors', b, id ? '更新碳排係數' : '新增碳排係數');
+  $('f_reset').click(); loadFactors();
+});
+$('ft').onclick = safe(async (e) => {
+  const ed = e.target.dataset.fedit;
+  if (!ed) return;
+  const f = FACTORS.find((x) => x.id == ed);
+  $('f_id').value = f.id; $('f_name').value = f.name; $('f_value').value = f.factor_value;
+  $('f_unit').value = f.unit; $('f_source').value = f.source; $('f_date').value = f.effective_date;
+  $('f_active').value = String(f.is_active); $('f_save').textContent = '儲存修改';
+  show(`編輯碳排係數 ${f.name}`);
 });
 
 (async () => {

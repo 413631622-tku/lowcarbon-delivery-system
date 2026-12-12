@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/app.js",
     "seed": "node src/seed.js",
-    "test": "node tests/smoke.js"
+    "test": "node tests/smoke.js && node tests/frontend.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
